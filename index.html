@@ -546,6 +546,9 @@
     .badge.bite { border-color: var(--emerald); background: rgba(16, 185, 129, 0.35); color: #d1fae5; }
     .badge.warn { border-color: var(--red); background: rgba(220, 38, 38, 0.55); color: #fff; }
     .badge.engb { border-color: var(--amber); background: rgba(217, 119, 6, 0.45); color: #fef3c7; }
+    .badge.slope-up { border-color: #f97316; background: rgba(194, 65, 12, 0.45); color: #ffedd5; }
+    .badge.slope-dn { border-color: #38bdf8; background: rgba(3, 105, 161, 0.45); color: #e0f2fe; }
+    .pedal-track.in-bite { border-color: #34d399; box-shadow: 0 0 12px rgba(52, 211, 153, 0.45); }
 
     .mini-bars {
       width: 100%;
@@ -883,7 +886,7 @@
         <button id="btn-start-roadtrip" class="secondary-btn">教習をスキップして旅へ出る</button>
         <div class="title-hint">
           <b>[F]</b> エンジン始動 / 降車・乗車　<b>[Space / C / ホイール]</b> クラッチ・半クラッチ　<b>[1-5, R, 0 / マウスHゲート]</b> 変速<br>
-          <b>[W/S]</b> アクセル・ブレーキ　<b>[A/D]</b> ハンドル　<b>[B]</b> サイドブレーキ　<b>[I]</b> 荷台　<b>[R]</b> ラジオ
+          <b>[W/S]</b> アクセル・ブレーキ　<b>[A/D]</b> ハンドル　<b>[B]</b> サイドB　<b>[T]</b> 視点切替　<b>[L]</b> ライト　<b>[I]</b> 荷台　<b>[R]</b> ラジオ
         </div>
       </div>
     </div>
@@ -898,6 +901,8 @@
       </div>
       <div class="hud-group">
         <button id="btn-mode-toggle" class="hud-btn mode-mt">⚙ リアルMT</button>
+        <button id="btn-cam-toggle" class="hud-btn">📷 運転席 [T]</button>
+        <button id="btn-light-toggle" class="hud-btn">💡 ライト [L]</button>
         <button id="btn-radio" class="hud-btn">📻 TAPE A [R]</button>
         <button id="btn-open-inv" class="hud-btn">📦 荷台 [I]</button>
         <button id="btn-dismount" class="hud-btn hidden">🚪 降車 [F]</button>
@@ -994,7 +999,9 @@
           </div>
           <div class="status-badges">
             <span id="dash-clutch" class="badge">接続中</span>
+            <span id="dash-slope" class="badge">平坦</span>
             <span id="dash-engb" class="badge engb hidden">エンブレ</span>
+            <span id="dash-clutch-hot" class="badge warn hidden">クラッチ過熱</span>
             <span id="dash-slip" class="badge warn hidden">SLIP</span>
           </div>
           <div class="mini-bars">

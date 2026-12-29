@@ -10,6 +10,7 @@ import {
   stepVehiclePhysics,
 } from './physics/drivetrain.js';
 import { GameUiOverlay } from './ui/uiOverlay.js';
+import { createSmokeSystem } from './world/sceneryProps.js';
 import {
   applyWeatherAtmosphere,
   buildRoadStage,
@@ -147,9 +148,14 @@ class KtoraTravelGame {
     this.usedEncounterKinds = new Set();
     this.toxicTickTimer = 0;
     this.ignitionGraceTimer = 0;
+    this.dismountLockTimer = 0;
     this.assistShiftClutchTimer = 0;
     this.wheelClutchTarget = null;
     this.rollbackWarnCooldown = 0;
+    this.cameraMode = 'cab'; // 'cab' | 'chase'
+    this.headlightsOn = false;
+    this.exhaustEmitTimer = 0;
+    this.smoke = createSmokeSystem(this.scene);
     this.simTime = 0;
     this.lastFrameMs = 0;
     this.dashRedrawAccum = 0;
@@ -197,6 +203,8 @@ class KtoraTravelGame {
       onContinue: () => this.continueSavedGame(),
       onSetMode: (mode) => this.setTransmissionMode(mode),
       onToggleMode: () => this.setTransmissionMode(this.transmissionMode === 'real_mt' ? 'assist_seq' : 'real_mt'),
+      onToggleCamera: () => this.toggleCamera(),
+      onToggleHeadlights: () => this.toggleHeadlights(),
       onSkipTutorial: () => this.completeTutorialAndExit(),
       onRetryTutorial: () => this.retryTutorialCheckpoint(),
       onToggleInventory: () => this.toggleInventory(),
@@ -328,6 +336,7 @@ class KtoraTravelGame {
       if (this.inventoryOpen || this.phase === 'route_select') return;
 
       if (this.phase === 'tutorial' || this.phase === 'driving') {
+        const keyLower = (e.key || '').toLowerCase();
         if (e.code === 'Digit1') this.selectGearDirect(1);
         else if (e.code === 'Digit2') this.selectGearDirect(2);
         else if (e.code === 'Digit3') this.selectGearDirect(3);
@@ -337,13 +346,18 @@ class KtoraTravelGame {
         else if (e.code === 'Backquote' || e.code === 'KeyV') this.selectGearDirect(-1);
         else if (e.code === 'KeyE') this.shiftSequential(1);
         else if (e.code === 'KeyQ') this.shiftSequential(-1);
-        else if (e.code === 'KeyB' || e.code === 'KeyX') this.toggleHandbrake();
+        else if (e.code === 'KeyB' || e.code === 'KeyX' || keyLower === 'b') this.toggleHandbrake();
+        else if (e.code === 'KeyT' || keyLower === 't') this.toggleCamera();
+        else if (e.code === 'KeyL' || keyLower === 'l') this.toggleHeadlights();
         else if (e.code === 'KeyR') this.cycleRadio();
         else if (e.code === 'KeyM') {
           this.setTransmissionMode(this.transmissionMode === 'real_mt' ? 'assist_seq' : 'real_mt');
-        } else if (e.code === 'KeyF') {
-          if (!this.vehicle.engineOn) this.toggleIgnition();
-          else if (this.phase === 'driving' || this.tutorial.step >= 2) this.dismountOrBoard();
+        } else if (e.code === 'KeyF' || keyLower === 'f') {
+          if (!this.vehicle.engineOn) {
+            this.toggleIgnition();
+          } else if (this.dismountLockTimer <= 0 && (this.phase === 'driving' || this.tutorial.step >= 2)) {
+            this.dismountOrBoard();
+          }
         }
       } else if (this.phase === 'onfoot') {
         if (e.code === 'KeyF') this.dismountOrBoard();
@@ -574,6 +588,7 @@ class KtoraTravelGame {
     this.vehicle.stalled = false;
     this.vehicle.rpm = 1250;
     this.ignitionGraceTimer = 0.85;
+    this.dismountLockTimer = 0.45;
     this.audio.play('ignition');
 
     if (this.phase === 'tutorial' && this.tutorial.step === 0) {
@@ -996,6 +1011,8 @@ class KtoraTravelGame {
       else this.harukaCooldowns.set(k, rem - dt);
     }
     if (this.rollbackWarnCooldown > 0) this.rollbackWarnCooldown = Math.max(0, this.rollbackWarnCooldown - dt);
+    if (this.dismountLockTimer > 0) this.dismountLockTimer = Math.max(0, this.dismountLockTimer - dt);
+    this.smoke.update(dt);
 
     if (this.screen === 'title') {
       const ang = Math.sin(this.simTime * 0.35) * 0.42;
@@ -1126,10 +1143,36 @@ class KtoraTravelGame {
       dt
     );
 
-    // Handle drivetrain events (stall, rev-match, hill bite, fuel empty)
+    // Handle drivetrain events (stall, rev-match, hill bite, fuel empty, smoke)
+    if (v.engineOn) {
+      this.exhaustEmitTimer -= dt;
+      const emitInterval = Math.max(0.06, 0.24 - (v.rpm / 7500) * 0.16);
+      if (this.exhaustEmitTimer <= 0) {
+        this.exhaustEmitTimer = emitInterval;
+        const tailX = v.x + Math.sin(v.heading) * 1.65 + Math.cos(v.heading) * 0.42;
+        const tailZ = v.z + Math.cos(v.heading) * 1.65 - Math.sin(v.heading) * 0.42;
+        this.smoke.spawn(tailX, v.y + 0.34, tailZ, v.throttle > 0.7 ? '#94a3b8' : '#cbd5e1', 0.65, 0.75, 0.7);
+      }
+      if (v.wheelspin) {
+        const rearX = v.x + Math.sin(v.heading) * 1.1;
+        const rearZ = v.z + Math.cos(v.heading) * 1.1;
+        this.smoke.spawn(rearX, v.y + 0.18, rearZ, '#e2e8f0', 1.15, 0.65, 0.5);
+      }
+      if (v.clutchTemp > 0.72) {
+        this.speakHaruka('あっ、クラッチが焦げ臭いよ！半クラッチを長く引きずりすぎないよう早めに繋ごう！', {
+          mood: 'worried',
+          category: 'clutch_hot',
+          cooldownSec: 12,
+        });
+      }
+    }
+
     if (ev.stalledNow) {
       this.tutorial.stalls++;
       this.audio.play('stall');
+      const tailX = v.x + Math.sin(v.heading) * 1.65;
+      const tailZ = v.z + Math.cos(v.heading) * 1.65;
+      this.smoke.spawn(tailX, v.y + 0.38, tailZ, '#334155', 1.4, 1.1, 1.1);
       if (this.phase === 'tutorial' && this.tutorial.step === 6) {
         this.speakHaruka(
           'エンスト！坂道ではサイドB [B] を引いたまま2300RPM前後＋半クラッチ [C] でリアが沈むのを感じてから、サイドBを解除してね！[F]で再始動！',
@@ -1540,6 +1583,24 @@ class KtoraTravelGame {
     this.ui.updateNavGuide(true, target.label, Math.hypot(dx, dz), Math.atan2(rightDot, fwdDot));
   }
 
+  toggleCamera() {
+    this.cameraMode = this.cameraMode === 'cab' ? 'chase' : 'cab';
+    this.ui.setCameraLabel(this.cameraMode);
+    this.audio.play('ui', 1.1);
+  }
+
+  toggleHeadlights(force) {
+    this.headlightsOn = force ?? !this.headlightsOn;
+    if (this.truckRig?.headlights) {
+      for (const spot of this.truckRig.headlights) spot.visible = this.headlightsOn;
+      if (this.truckRig.lensMat) {
+        this.truckRig.lensMat.color.set(this.headlightsOn ? '#fff9db' : '#78716c');
+      }
+    }
+    this.ui.setHeadlightsUi(this.headlightsOn);
+    this.audio.play('ui', this.headlightsOn ? 1.2 : 0.85);
+  }
+
   syncTruckTransform() {
     const v = this.vehicle;
     const r = this.truckRig;
@@ -1561,6 +1622,12 @@ class KtoraTravelGame {
       const targetHb = v.handbrake ? 0.42 : 0.0;
       r.handbrakePivot.rotation.x += (targetHb - r.handbrakePivot.rotation.x) * 0.25;
     }
+    if (r.mascotPivot) {
+      const targetMz = -v.roll * 4.5 + Math.sin(this.simTime * 5) * 0.03;
+      const targetMx = v.suspensionSquat * 5.0;
+      r.mascotPivot.rotation.z += (targetMz - r.mascotPivot.rotation.z) * 0.18;
+      r.mascotPivot.rotation.x += (targetMx - r.mascotPivot.rotation.x) * 0.18;
+    }
     if (r.wiperL && r.wiperR) {
       const ang = this.weather === 'rain' ? -0.78 + Math.sin(v.wiperPhase) * 0.58 : -1.34;
       r.wiperL.rotation.z = ang;
@@ -1573,6 +1640,14 @@ class KtoraTravelGame {
 
   updateCabCamera() {
     this.truckRig.root.updateMatrixWorld();
+    if (this.cameraMode === 'chase') {
+      const localChase = new THREE.Vector3(0, 2.55, 5.2);
+      const worldChase = localChase.applyMatrix4(this.truckRig.root.matrixWorld);
+      this.camera.position.lerp(worldChase, 0.22);
+      const lookTarget = new THREE.Vector3(0, 1.15, -3.5).applyMatrix4(this.truckRig.root.matrixWorld);
+      this.camera.lookAt(lookTarget);
+      return;
+    }
     const localEye = new THREE.Vector3(0.32, 1.44, -0.40);
     const worldEye = localEye.applyMatrix4(this.truckRig.root.matrixWorld);
     this.camera.position.copy(worldEye);

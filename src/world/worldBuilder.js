@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  augmentTruckCockpit,
+  buildDrivingSchoolBuilding,
+  buildGuardrailStrip,
+  buildInstancedFoliage,
+  buildMountainBackdrop,
+  buildVendingMachine,
+  createRoadSign,
+} from './sceneryProps.js';
 
 export async function loadAllAssets() {
   const gltfLoader = new GLTFLoader();
@@ -400,6 +409,8 @@ export function buildTruckRig(templates) {
   cabLight.position.set(0.18, 1.24, -0.75);
   root.add(cabLight);
 
+  const cockpitExtra = augmentTruckCockpit(root);
+
   const steeringWheel = truckClone.getObjectByName('SteeringWheelPivot') ?? null;
   const gearShifter = truckClone.getObjectByName('GearShifterPivot') ?? null;
   const wiperL = truckClone.getObjectByName('WiperLPivot') ?? null;
@@ -420,6 +431,9 @@ export function buildTruckRig(templates) {
     wheels,
     harukaRoot,
     harukaHead,
+    mascotPivot: cockpitExtra.mascotPivot,
+    headlights: cockpitExtra.headlights,
+    lensMat: cockpitExtra.lensMat,
     updateDashCluster: dashCluster.draw,
   };
 }
@@ -682,7 +696,7 @@ export function buildTutorialStage(templates) {
     }
   }
 
-  // Decorative utility poles & torii exit
+  // Decorative utility poles, guardrails, Japanese road signs, HQ building & mountain forest
   const poleTpl = templates.propTemplates.UtilityPole;
   for (let z = -20; z >= -380; z -= 42) {
     const cx = getCenterX(z);
@@ -691,6 +705,44 @@ export function buildTutorialStage(templates) {
     pole.rotation.z = 0.04;
     group.add(pole);
   }
+
+  // Driving School Headquarters building beside the start line
+  const hq = buildDrivingSchoolBuilding();
+  hq.position.set(-16.5, 0, -14);
+  hq.rotation.y = Math.PI * 0.42;
+  group.add(hq);
+
+  // Roadside vending machine near HQ
+  const vend = buildVendingMachine();
+  vend.position.set(-9.2, 0, -24);
+  vend.rotation.y = Math.PI * 0.5;
+  group.add(vend);
+
+  // Authentic Japanese road signs
+  const signScurve = createRoadSign('SCURVE');
+  signScurve.position.set(6.2, 0, -112);
+  group.add(signScurve);
+
+  const signHill = createRoadSign('HILL');
+  signHill.position.set(6.2, 0, -246);
+  group.add(signHill);
+
+  const signStopHill = createRoadSign('STOP');
+  signStopHill.position.set(6.2, getElevation(0, -278).y, -278);
+  group.add(signStopHill);
+
+  const signGrad = createRoadSign('GRAD');
+  signGrad.position.set(6.8, 0, -378);
+  group.add(signGrad);
+
+  // Continuous metal guardrails along S-curve & Hill Ramp
+  const getY = (z) => getElevation(0, z).y;
+  group.add(buildGuardrailStrip(-115, -345, 4.0, -5.65, getCenterX, getY));
+  group.add(buildGuardrailStrip(-115, -345, 4.0, 5.65, getCenterX, getY));
+
+  // Instanced Japanese cedar forest & distant mountain backdrop
+  group.add(buildInstancedFoliage(stageLength, getCenterX, getY, 0.85));
+  group.add(buildMountainBackdrop(stageLength));
 
   // Graduation Gate Barrier
   const gateClone = templates.propTemplates.GateBarrier.clone(true);
@@ -803,6 +855,22 @@ export function buildRoadStage(templates, route, day) {
       group.add(t);
     }
   }
+
+  // Continuous highway guardrails, Japanese signs, dense cedar forest, and mountain silhouettes
+  const getYRoad = (z) => getElevation(0, z).y;
+  group.add(buildGuardrailStrip(-15, -stageLength + 12, 5.0, -6.75, getCenterX, getYRoad));
+  group.add(buildGuardrailStrip(-15, -stageLength + 12, 5.0, 6.75, getCenterX, getYRoad));
+  group.add(buildInstancedFoliage(stageLength, getCenterX, getYRoad, 1.35));
+  group.add(buildMountainBackdrop(stageLength));
+
+  const signDest = createRoadSign('YOKOHAMA');
+  signDest.position.set(getCenterX(-40) + 7.5, getYRoad(-40), -40);
+  group.add(signDest);
+
+  const signPass = createRoadSign('HILL');
+  const passZ = -Math.round(stageLength * 0.28);
+  signPass.position.set(getCenterX(passZ) + 7.4, getYRoad(passZ), passZ);
+  group.add(signPass);
 
   // Landslide boulders / road hazards
   const obstacles = [];
