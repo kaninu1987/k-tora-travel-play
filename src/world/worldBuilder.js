@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildHighDetailKeiTruck } from './keiTruckModel.js';
 import {
   createPhotorealWaterMaterial,
   getPbrMaterialSuite,
@@ -386,7 +387,7 @@ export function buildTruckRig(templates) {
   const root = new THREE.Group();
   root.name = 'PlayerKeiTruck';
 
-  const truckClone = templates.truckScene.clone(true);
+  const truckClone = buildHighDetailKeiTruck();
   root.add(truckClone);
 
   const shadow = createContactShadow(2.15);
@@ -438,6 +439,7 @@ export function buildTruckRig(templates) {
   const gearShifter = truckClone.getObjectByName('GearShifterPivot') ?? null;
   const wiperL = truckClone.getObjectByName('WiperLPivot') ?? null;
   const wiperR = truckClone.getObjectByName('WiperRPivot') ?? null;
+  const snorkelAssembly = truckClone.getObjectByName('SnorkelAssembly') ?? null;
   const wheels = ['WheelFL', 'WheelFR', 'WheelRL', 'WheelRR']
     .map((n) => truckClone.getObjectByName(n))
     .filter(Boolean);
@@ -451,6 +453,7 @@ export function buildTruckRig(templates) {
     handbrakePivot,
     wiperL,
     wiperR,
+    snorkelAssembly,
     wheels,
     harukaRoot,
     harukaHead,

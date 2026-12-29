@@ -5,7 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GameAudio } from './audio/audioSystem.js';
-import { getDayEscalation } from './game/difficultySystem.js';
+import { DIFFICULTY_PRESETS, getDayEscalation } from './game/difficultySystem.js';
 import { createRoadEncounter, pickRandomEncounterKind } from './game/encounterSystem.js';
 import { CargoInventory, ITEM_CATALOG } from './game/inventorySystem.js';
 import { generateRouteChoices } from './game/routeSystem.js';
@@ -240,7 +240,9 @@ class KtoraTravelGame {
 
     this.difficulty = 'normal';
     this.bond = 0;
+    this.junk = 30;
     this.storyActive = false;
+    this.merchantActive = false;
     this.xr = new WebXrManager(this.renderer, this.scene, this.camera);
     this.xr.onStateChange = (active) => {
       this.ui.setVrState(this.xr.supported, active);
@@ -261,7 +263,9 @@ class KtoraTravelGame {
       onToggleHeadlights: () => this.toggleHeadlights(),
       onSkipTutorial: () => this.completeTutorialAndExit(),
       onRetryTutorial: () => this.retryTutorialCheckpoint(),
-      onToggleInventory: () => this.toggleInventory(),
+      onToggleInventory: (force) => this.toggleInventory(force),
+      onOpenMerchant: () => this.openMerchantModal(),
+      onCloseMerchant: () => this.closeMerchantModal(),
       onDismountOrBoard: () => this.dismountOrBoard(),
       onSelectRoute: (route) => this.startRouteStage(route),
       onSelectEncounterChoice: (choice) => this.resolveEncounter(choice),
@@ -556,7 +560,10 @@ class KtoraTravelGame {
     this.day = 1;
     this.score = 0;
     this.bond = 0;
+    this.junk = 30;
     this.storyActive = false;
+    this.merchantActive = false;
+    if (this.truckRig?.snorkelAssembly) this.truckRig.snorkelAssembly.visible = false;
     this.ui.setBondUi(0);
     this.inventoryOpen = false;
     this.activeEncounter = null;
@@ -586,7 +593,7 @@ class KtoraTravelGame {
           : 'おはよう！まずは教習所で本格5MT軽トラの感覚を掴もう。サイドブレーキが引いてあるから、まずは [F] でエンジン始動！',
         { sub: touch ? '① 発進・変速 (1/8): 「🔑始動」をタップ' : '① 発進・変速 (1/8): エンジン始動 [F]', mood: 'happy', voice: 'vo_start' }
       );
-      this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false);
+      this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, false);
     }
   }
 
@@ -601,6 +608,8 @@ class KtoraTravelGame {
     this.day = Math.max(1, Number(s.day) || 1);
     this.score = Number(s.score) || 0;
     this.bond = Math.max(0, Number(s.bond) || 0);
+    this.junk = Number.isFinite(s.junk) ? s.junk : 30;
+    this.merchantActive = false;
     this.ui.setBondUi(this.bond);
     this.difficulty = s.difficulty && DIFFICULTY_PRESETS[s.difficulty] ? s.difficulty : 'normal';
     this.ui.setDifficulty(this.difficulty);
@@ -613,6 +622,9 @@ class KtoraTravelGame {
       rack: s.upgrades?.rack ?? 0,
       snorkel: s.upgrades?.snorkel ?? 0,
     };
+    if (this.truckRig?.snorkelAssembly) {
+      this.truckRig.snorkelAssembly.visible = this.inventory.upgrades.snorkel > 0;
+    }
     this.inventory.items = Array.isArray(s.items) ? s.items : [];
     this.vehicle.maxHull = 100 + this.inventory.upgrades.armor * 25;
     this.vehicle.hull = Number.isFinite(s.hull) ? Math.min(this.vehicle.maxHull, s.hull) : this.vehicle.maxHull;
@@ -627,11 +639,12 @@ class KtoraTravelGame {
 
   buildSaveSnapshot() {
     return {
-      schemaVersion: 3,
+      schemaVersion: 4,
       tutorialCompleted: this.tutorial.completed,
       transmissionMode: this.transmissionMode,
       difficulty: this.difficulty,
       bond: this.bond,
+      junk: this.junk,
       day: this.day,
       maxDays: MAX_DAYS,
       score: this.score,
@@ -943,12 +956,82 @@ class KtoraTravelGame {
     this.ui.updateNavGuide(false, '', 0, 0);
   }
 
+  openMerchantModal() {
+    this.merchantActive = true;
+    this.inventoryOpen = false;
+    this.activeEncounter = null;
+    this.keys.clear();
+    this.analogPedals = { clutch: null, brake: null, gas: null };
+    this.audio.play('ui');
+    this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, true);
+
+    const refresh = () => {
+      this.ui.renderMerchant(
+        this.junk,
+        this.inventory,
+        this.vehicle,
+        (offer) => {
+          if (this.junk < offer.price) return;
+          this.junk -= offer.price;
+          this.audio.play('loot');
+          if (offer.id === 'svc_fuel') {
+            this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 45);
+          } else if (offer.id === 'svc_repair') {
+            this.vehicle.hull = Math.min(this.vehicle.maxHull, this.vehicle.hull + 45);
+          } else if (offer.id === 'item_ammo') {
+            this.combat.reserveAmmo += 18;
+          } else if (offer.id.startsWith('item_')) {
+            this.inventory.addItemAutoFit(offer.id.replace('item_', ''));
+          }
+          refresh();
+        },
+        (itemId, value) => {
+          if (!this.inventory.removeItem(itemId)) return;
+          this.junk += value;
+          this.audio.play('loot', 1.15);
+          refresh();
+        }
+      );
+    };
+    refresh();
+  }
+
+  closeMerchantModal() {
+    this.merchantActive = false;
+    this.audio.play('ui');
+    this.ui.updateScreenVisibility(this.screen, this.phase, this.inventoryOpen, Boolean(this.activeEncounter), this.storyActive, false);
+  }
+
   resolveEncounter(choice) {
     const enc = this.activeEncounter;
     if (!enc) return;
     this.activeEncounter = null;
     this.ui.renderEncounter(null);
     this.audio.play('ui');
+
+    if (enc.kind === 'wandering_merchant') {
+      if (choice === 'fight') {
+        this.openMerchantModal();
+        return;
+      }
+      if (choice === 'ram') {
+        if (this.junk >= 35) {
+          this.junk -= 35;
+          this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 40);
+          this.vehicle.hull = Math.min(this.vehicle.maxHull, this.vehicle.hull + 35);
+          this.audio.play('cheer');
+          this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, false);
+          this.speakHaruka('鉄クズ35で給油＆整備してもらったよ！軽トラが元気になったね！', { mood: 'happy' });
+        } else {
+          this.openMerchantModal();
+          this.speakHaruka('鉄クズが35足りないみたい！荷台の余った物資を売ってみよう！', { mood: 'normal' });
+        }
+        return;
+      }
+      this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, false);
+      this.speakHaruka('またどこかの道で会えたらいいね！', { mood: 'happy' });
+      return;
+    }
 
     // Special friendly / scavenge encounters
     if (enc.kind === 'abandoned_gas_station') {
@@ -1161,7 +1244,8 @@ class KtoraTravelGame {
     } else if (type === 'engine') {
       this.speakHaruka('660ccエンジンをチューン！トルクがモリモリ上がったよ！', { mood: 'happy' });
     } else if (type === 'snorkel') {
-      this.speakHaruka('シュノーケル装着完了！これで深い冠水エリアもエンジン水没せずに突破できるよ！', { mood: 'happy' });
+      if (this.truckRig?.snorkelAssembly) this.truckRig.snorkelAssembly.visible = true;
+      this.speakHaruka('シュノーケル装着完了！見た目もタフになったね！これで深い冠水エリアも水没せずに突破できるよ！', { mood: 'happy' });
     } else {
       this.speakHaruka('荷台ラックを拡張したよ！もっとたくさん積めるね！', { mood: 'happy' });
     }
@@ -1354,7 +1438,8 @@ class KtoraTravelGame {
       this.inventoryOpen ||
       this.phase === 'route_select' ||
       this.activeEncounter ||
-      this.storyActive
+      this.storyActive ||
+      this.merchantActive
     ) {
       this.audio.updateEngine(false, 0, 0, false, 0);
       this.animateHaruka(dt);
@@ -1963,13 +2048,13 @@ class KtoraTravelGame {
           cr.collected = true;
           cr.mesh.visible = false;
           this.audio.play('loot');
-          this.score += 80;
+          this.junk += 15;
           const names = [];
           for (const k of cr.loot) {
             this.inventory.addItemAutoFit(k);
             names.push(ITEM_CATALOG[k].shortName);
           }
-          this.speakHaruka(`物資を回収！（${names.join('・')}）荷台 [I] で確認してね！`, { mood: 'happy' });
+          this.speakHaruka(`物資を回収！（${names.join('・')}＋鉄クズ15）荷台 [I] や行商人で活用しよう！`, { mood: 'happy' });
         }
       }
     }
@@ -2164,7 +2249,7 @@ class KtoraTravelGame {
       distance: Math.max(0, -this.vehicle.z),
       stageLength: this.stage ? this.stage.stageLength : 408,
       weather: this.weather,
-      score: this.score,
+      junk: this.junk,
       vehicle: this.vehicle,
       combat: this.combat,
       scavengeAvailable: this.isNearScavengeStop(),
