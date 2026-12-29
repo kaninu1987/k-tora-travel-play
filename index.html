@@ -1009,12 +1009,20 @@
           <button id="title-mode-real" class="mode-btn active">⚙ リアルMT (Hパターン)</button>
           <button id="title-mode-assist" class="mode-btn">⚡ 簡易シーケンシャル</button>
         </div>
+        <div class="mode-switch-row" style="grid-template-columns: 1fr 1fr 1fr;">
+          <button id="diff-easy" class="mode-btn" data-diff="easy">旅人 EASY</button>
+          <button id="diff-normal" class="mode-btn active" data-diff="normal">運び屋 NORMAL</button>
+          <button id="diff-hard" class="mode-btn" data-diff="hard">終末プロ HARD</button>
+        </div>
         <button id="btn-start" class="primary-btn" disabled>アセット読み込み中...</button>
         <button id="btn-continue" class="secondary-btn hidden">前回の旅を続ける</button>
-        <button id="btn-start-roadtrip" class="secondary-btn">教習をスキップして旅へ出る</button>
+        <div class="mode-switch-row">
+          <button id="btn-start-roadtrip" class="secondary-btn">教習スキップ → 旅へ</button>
+          <button id="btn-title-vr" class="secondary-btn" style="border-color:#38bdf8; color:#bae6fd;">🥽 VRで乗る (WebXR)</button>
+        </div>
         <div class="title-hint">
           <b>PC:</b> [F]始動/乗降 [Space/C/ホイール]クラッチ [1-5,R,0/Hゲート]変速 [W/S/A/D]運転 [B]サイドB [G]4WD [T]視点 [L]ライト<br>
-          <b>🎮 パッド対応:</b> L操舵 / RTアクセル / LTブレーキ / LB&amp;Rスティック半クラ / RB・X変速 / Y始動 / BサイドB / A乗降
+          <b>🎮 パッド/VR対応:</b> L操舵 / RTアクセル / LTブレーキ / LB&amp;Rスティック半クラ / RB・X変速 / Y始動 / BサイドB / A乗降
         </div>
       </div>
     </div>
@@ -1026,6 +1034,7 @@
         <span id="hud-dist" class="hud-pill">卒業ゲートまで 408m</span>
         <span id="hud-weather" class="hud-pill">☀ 晴天</span>
         <span id="hud-score" class="hud-pill">SCORE 0</span>
+        <span id="hud-bond" class="hud-pill" style="border-color:#f472b6; color:#fbcfe8;">♥ 絆 0</span>
         <span id="hud-pad-badge" class="hud-pill hidden" style="border-color:#22c55e; color:#bbf7d0;">🎮 PAD</span>
       </div>
       <div class="hud-group">
@@ -1033,6 +1042,7 @@
         <button id="btn-4wd-toggle" class="hud-btn">🛞 2WD [G]</button>
         <button id="btn-cam-toggle" class="hud-btn">📷 運転席 [T]</button>
         <button id="btn-light-toggle" class="hud-btn">💡 ライト [L]</button>
+        <button id="btn-vr-toggle" class="hud-btn" style="border-color:#38bdf8; color:#bae6fd;">🥽 VR</button>
         <button id="btn-radio" class="hud-btn">📻 TAPE A [R]</button>
         <button id="btn-open-inv" class="hud-btn">📦 荷台 [I]</button>
         <button id="btn-dismount" class="hud-btn hidden">🚪 降車 [F]</button>
@@ -1236,6 +1246,26 @@
             <div id="upgrade-list"></div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Haruka Story Conversation Modal -->
+    <div id="story-modal" class="modal-backdrop hidden">
+      <div class="modal-card" style="max-width:580px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <span id="story-chapter" class="title-badge" style="margin:0;">第1幕</span>
+          <span id="story-bond-rank" style="font-size:12px; font-weight:800; color:#f9a8d4;">♥ 絆 0</span>
+        </div>
+        <div id="story-location" style="font-size:12px; color:#94a3b8; margin-bottom:10px;"></div>
+        <div style="display:flex; gap:14px; align-items:flex-start; background:rgba(20,27,36,0.92); border:1px solid rgba(244,114,182,0.38); border-radius:12px; padding:12px; margin-bottom:14px;">
+          <img id="story-portrait" src="assets/ui/haruka_happy.png" alt="Haruka" style="width:84px; height:84px; border-radius:12px; object-fit:cover; border:2px solid rgba(251,191,36,0.55); flex-shrink:0;">
+          <div>
+            <div style="font-size:12px; font-weight:800; color:#fbbf24; margin-bottom:4px;">ハルカ</div>
+            <div id="story-text" style="font-size:13.5px; line-height:1.65; color:#f8fafc;"></div>
+          </div>
+        </div>
+        <div id="story-choices" style="display:flex; flex-direction:column; gap:8px;"></div>
+        <button id="btn-story-next" class="primary-btn hidden" style="margin-top:12px;">次の目的地へ向かう →</button>
       </div>
     </div>
 

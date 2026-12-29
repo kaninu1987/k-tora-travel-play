@@ -184,7 +184,8 @@ export function stepVehiclePhysics(v, inputs, dt) {
   if (v.engineOn && inputs.consumeFuel) {
     const rpmFactor = 0.22 + (v.rpm / 6500) * 0.45 + v.throttle * 0.48;
     const wdMult = is4WD ? 1.16 : 1.0;
-    v.fuel = Math.max(0, v.fuel - rpmFactor * 0.62 * wdMult * dt);
+    const diffFuelMult = inputs.fuelMult ?? 1.0;
+    v.fuel = Math.max(0, v.fuel - rpmFactor * 0.62 * wdMult * diffFuelMult * dt);
     if (v.fuel <= 0) {
       v.engineOn = false;
       events.fuelDepletedNow = true;

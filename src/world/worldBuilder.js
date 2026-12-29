@@ -780,10 +780,14 @@ export function buildTutorialStage(templates) {
  * Overhauled 5-Day Post-Apocalyptic Road Trip Stage with real rolling mountain hills,
  * curves, abandoned konbini scavenge stop, fallen rocks, and Torii Goal Gate!
  */
-export function buildRoadStage(templates, route, day) {
+export function buildRoadStage(templates, route, day, escalation = null) {
   const group = new THREE.Group();
   const stageLength = route.distance;
   const seed = day * 1.7 + (route.weather === 'toxic_fog' ? 2.1 : 0.7);
+  const slopeMult = escalation?.slopeAmpMult ?? 1.0;
+  const rockMult = escalation?.rockCountMult ?? 1.0;
+  const puddleMult = escalation?.puddleCountMult ?? 1.0;
+  const enemyHpMult = escalation?.enemyHpMult ?? 1.0;
 
   const getCenterX = (z) => {
     if (z > -25) return 0;
@@ -797,7 +801,7 @@ export function buildRoadStage(templates, route, day) {
     if (d < 25 || d > stageLength - 20) return { y: 0, slopeForward: 0 };
     const env = Math.min(1, (d - 25) / 35) * Math.min(1, (stageLength - 20 - d) / 35);
     const freq = 0.019;
-    const amp = route.weather === 'toxic_fog' ? 3.8 : 2.6; // Mountain pass has steeper climbs/descents!
+    const amp = (route.weather === 'toxic_fog' ? 3.8 : 2.6) * slopeMult;
     const y = (1 - Math.cos((d - 25) * freq)) * amp * env;
     const dyd = Math.sin((d - 25) * freq) * freq * amp * env;
     return { y, slopeForward: Math.atan(dyd) };
@@ -876,7 +880,7 @@ export function buildRoadStage(templates, route, day) {
   // Landslide boulders / road hazards
   const obstacles = [];
   const rockMat = new THREE.MeshStandardMaterial({ color: '#6b645c', roughness: 0.92 });
-  const rockCount = route.weather === 'landslide' ? 14 : 5;
+  const rockCount = Math.max(3, Math.round((route.weather === 'landslide' ? 14 : 5) * rockMult));
   for (let i = 0; i < rockCount; i++) {
     const rz = -55 - ((stageLength - 110) * (i + 0.5)) / rockCount;
     const cx = getCenterX(rz);
@@ -939,7 +943,7 @@ export function buildRoadStage(templates, route, day) {
       id: `en_scav_${idx}`,
       kind,
       mesh: em,
-      hp: kind === 'sentry' ? 75 + day * 10 : kind === 'boar' ? 55 + day * 8 : 60 + day * 8,
+      hp: Math.round((kind === 'sentry' ? 75 + day * 10 : kind === 'boar' ? 55 + day * 8 : 60 + day * 8) * enemyHpMult),
       maxHp: 80,
       alive: true,
       speed: kind === 'boar' ? 4.4 : kind === 'raider' ? 2.8 : 0,
@@ -983,7 +987,7 @@ export function buildRoadStage(templates, route, day) {
     }
   }
 
-  const puddleCount = route.weather === 'rain' ? 7 : 3;
+  const puddleCount = Math.max(2, Math.round((route.weather === 'rain' ? 7 : 3) * puddleMult));
   for (let i = 0; i < puddleCount; i++) {
     const pz = -45 - ((stageLength - 95) * (i + 0.35)) / puddleCount;
     const cx = getCenterX(pz);
