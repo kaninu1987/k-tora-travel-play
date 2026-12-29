@@ -46,6 +46,7 @@ export class GameUiOverlay {
     this.hudWeatherEl = document.getElementById('hud-weather');
     this.hudScoreEl = document.getElementById('hud-score');
     this.modeToggleBtn = document.getElementById('btn-mode-toggle');
+    this.wdToggleBtn = document.getElementById('btn-4wd-toggle');
     this.camToggleBtn = document.getElementById('btn-cam-toggle');
     this.lightToggleBtn = document.getElementById('btn-light-toggle');
     this.radioBtnEl = document.getElementById('btn-radio');
@@ -69,6 +70,7 @@ export class GameUiOverlay {
     this.biteBarEl = document.getElementById('dash-bite-fill');
     this.clutchBadgeEl = document.getElementById('dash-clutch');
     this.slopeBadgeEl = document.getElementById('dash-slope');
+    this.surfaceBadgeEl = document.getElementById('dash-surface');
     this.engbBadgeEl = document.getElementById('dash-engb');
     this.clutchHotBadgeEl = document.getElementById('dash-clutch-hot');
     this.slipBadgeEl = document.getElementById('dash-slip');
@@ -120,6 +122,10 @@ export class GameUiOverlay {
     this.modeToggleBtn.addEventListener('click', () => {
       this.modeToggleBtn.blur();
       this.cb.onToggleMode();
+    });
+    this.wdToggleBtn?.addEventListener('click', () => {
+      this.wdToggleBtn.blur();
+      this.cb.onToggle4WD();
     });
     this.camToggleBtn?.addEventListener('click', () => {
       this.camToggleBtn.blur();
@@ -297,6 +303,13 @@ export class GameUiOverlay {
     this.lightToggleBtn.textContent = on ? '💡 ライトON [L]' : '💡 ライト [L]';
     this.lightToggleBtn.style.borderColor = on ? '#fbbf24' : '';
     this.lightToggleBtn.style.color = on ? '#fef3c7' : '';
+  }
+
+  set4wdUi(on) {
+    if (!this.wdToggleBtn) return;
+    this.wdToggleBtn.textContent = on ? '🛞 4WD ON [G]' : '🛞 2WD [G]';
+    this.wdToggleBtn.style.borderColor = on ? '#22c55e' : '';
+    this.wdToggleBtn.style.color = on ? '#bbf7d0' : '';
   }
 
   setMutedIcon(muted) {
@@ -513,6 +526,18 @@ export class GameUiOverlay {
       } else {
         this.slopeBadgeEl.textContent = '平坦 0%';
         this.slopeBadgeEl.className = 'badge';
+      }
+    }
+
+    if (this.surfaceBadgeEl) {
+      if (v.surface === 'dirt') {
+        this.surfaceBadgeEl.textContent = '🏜 ダート';
+        this.surfaceBadgeEl.className = 'badge slope-up';
+      } else if (v.surface === 'puddle') {
+        this.surfaceBadgeEl.textContent = '💧 水たまり';
+        this.surfaceBadgeEl.className = 'badge slope-dn';
+      } else {
+        this.surfaceBadgeEl.className = 'badge hidden';
       }
     }
 

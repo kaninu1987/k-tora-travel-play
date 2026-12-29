@@ -175,10 +175,16 @@ export function stepVehiclePhysics(v, inputs, dt) {
   const gearRatio = GEAR_RATIOS[v.gear] ?? 0;
   const totalRatio = gearRatio * finalDrive; // signed: negative for Reverse
 
-  // Fuel consumption
+  const surface = inputs.surface ?? 'asphalt';
+  const is4WD = inputs.fourWheelDrive ?? Boolean(v.fourWheelDrive);
+  v.fourWheelDrive = is4WD;
+  v.surface = surface;
+
+  // Fuel consumption (4WD adds realistic +16% drivetrain friction fuel burn)
   if (v.engineOn && inputs.consumeFuel) {
     const rpmFactor = 0.22 + (v.rpm / 6500) * 0.45 + v.throttle * 0.48;
-    v.fuel = Math.max(0, v.fuel - rpmFactor * 0.62 * dt);
+    const wdMult = is4WD ? 1.16 : 1.0;
+    v.fuel = Math.max(0, v.fuel - rpmFactor * 0.62 * wdMult * dt);
     if (v.fuel <= 0) {
       v.engineOn = false;
       events.fuelDepletedNow = true;
@@ -186,7 +192,11 @@ export function stepVehiclePhysics(v, inputs, dt) {
   }
 
   const isRain = inputs.weather === 'rain';
-  const tireGrip = isRain ? 0.64 : 1.0;
+  const surfaceGrip = surface === 'puddle' ? 0.56 : surface === 'dirt' ? 0.72 : 1.0;
+  const tireGrip = (isRain ? 0.64 : 1.0) * surfaceGrip;
+  const drivenWeightShare = is4WD ? 0.84 : 0.56;
+  const surfaceRollDrag = surface === 'dirt' ? 295 : 145;
+  const puddleSplashDrag = surface === 'puddle' ? 16.0 : 0;
 
   const substeps = Math.max(4, Math.ceil(dt * 240));
   const subDt = dt / substeps;
@@ -294,7 +304,7 @@ export function stepVehiclePhysics(v, inputs, dt) {
     if (v.gear !== 0) {
       fDrive = (tClutch * totalRatio * drivetrainEfficiency) / tireRadius;
 
-      const maxTractionForce = vehicleMass * 9.81 * 0.56 * tireGrip;
+      const maxTractionForce = vehicleMass * 9.81 * drivenWeightShare * tireGrip;
       if (Math.abs(fDrive) > maxTractionForce && !v.handbrake && v.brake < 0.2) {
         wheelspinFlag = true;
         fDrive = Math.sign(fDrive) * maxTractionForce * 0.84;
@@ -302,8 +312,8 @@ export function stepVehiclePhysics(v, inputs, dt) {
     }
 
     const fGravity = -vehicleMass * 9.81 * Math.sin(inputs.slopeRad || 0);
-    const fAero = -0.58 * speed * Math.abs(speed);
-    const fRoll = Math.abs(speed) > 0.02 ? -Math.sign(speed) * 145 : 0;
+    const fAero = -(0.58 + puddleSplashDrag) * speed * Math.abs(speed);
+    const fRoll = Math.abs(speed) > 0.02 ? -Math.sign(speed) * surfaceRollDrag : 0;
 
     const maxFootBrakeForce = vehicleMass * (isRain ? 7.8 : 11.8) * v.brake;
     const maxHandbrakeForce = v.handbrake ? vehicleMass * 7.6 : 0;
@@ -430,6 +440,8 @@ export function createInitialVehicleState() {
     handbrake: true,
     steer: 0,
     steerAngle: 0,
+    fourWheelDrive: false,
+    surface: 'asphalt',
     wheelspin: false,
     engineBraking: 0,
     lugShudder: 0,

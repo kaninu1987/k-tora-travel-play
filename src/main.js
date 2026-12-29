@@ -155,6 +155,15 @@ class KtoraTravelGame {
     this.cameraMode = 'cab'; // 'cab' | 'chase'
     this.headlightsOn = false;
     this.exhaustEmitTimer = 0;
+    this.adsActive = false;
+    this.tracerTimer = 0;
+    const tracerGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+    this.tracerLine = new THREE.Line(
+      tracerGeo,
+      new THREE.LineBasicMaterial({ color: '#fde047', transparent: true, opacity: 0 })
+    );
+    this.tracerLine.frustumCulled = false;
+    this.scene.add(this.tracerLine);
     this.smoke = createSmokeSystem(this.scene);
     this.simTime = 0;
     this.lastFrameMs = 0;
@@ -203,6 +212,7 @@ class KtoraTravelGame {
       onContinue: () => this.continueSavedGame(),
       onSetMode: (mode) => this.setTransmissionMode(mode),
       onToggleMode: () => this.setTransmissionMode(this.transmissionMode === 'real_mt' ? 'assist_seq' : 'real_mt'),
+      onToggle4WD: () => this.toggle4WD(),
       onToggleCamera: () => this.toggleCamera(),
       onToggleHeadlights: () => this.toggleHeadlights(),
       onSkipTutorial: () => this.completeTutorialAndExit(),
@@ -347,6 +357,7 @@ class KtoraTravelGame {
         else if (e.code === 'KeyE') this.shiftSequential(1);
         else if (e.code === 'KeyQ') this.shiftSequential(-1);
         else if (e.code === 'KeyB' || e.code === 'KeyX' || keyLower === 'b') this.toggleHandbrake();
+        else if (e.code === 'KeyG' || keyLower === 'g') this.toggle4WD();
         else if (e.code === 'KeyT' || keyLower === 't') this.toggleCamera();
         else if (e.code === 'KeyL' || keyLower === 'l') this.toggleHeadlights();
         else if (e.code === 'KeyR') this.cycleRadio();
@@ -370,10 +381,18 @@ class KtoraTravelGame {
       this.keys.delete(e.code);
     });
 
+    this.canvas.addEventListener('contextmenu', (e) => {
+      if (this.phase === 'onfoot') e.preventDefault();
+    });
+
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.screen !== 'playing' || this.inventoryOpen) return;
       this.audio.unlockAndStartBgm();
       if (this.phase === 'onfoot') {
+        if (e.button === 2) {
+          this.adsActive = true;
+          return;
+        }
         this.pointerDragging = true;
         this.lastPointerX = e.clientX;
         this.lastPointerY = e.clientY;
@@ -388,13 +407,15 @@ class KtoraTravelGame {
         const dy = e.clientY - this.lastPointerY;
         this.lastPointerX = e.clientX;
         this.lastPointerY = e.clientY;
-        this.combat.yaw -= dx * 0.0055;
-        this.combat.pitch = Math.max(-0.65, Math.min(0.65, this.combat.pitch - dy * 0.0045));
+        const sens = this.adsActive ? 0.0034 : 0.0055;
+        this.combat.yaw -= dx * sens;
+        this.combat.pitch = Math.max(-0.65, Math.min(0.65, this.combat.pitch - dy * sens * 0.85));
       }
     });
 
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', (e) => {
       this.pointerDragging = false;
+      if (e.button === 2) this.adsActive = false;
     });
   }
 
@@ -769,6 +790,72 @@ class KtoraTravelGame {
     this.ui.renderEncounter(null);
     this.audio.play('ui');
 
+    // Special friendly / scavenge encounters
+    if (enc.kind === 'abandoned_gas_station') {
+      if (choice === 'fight') {
+        this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 45);
+        this.score += 100;
+        this.audio.play('loot');
+        // Noise attracts mutants -> transition to FPS defense!
+        this.vehicle.speed = 0;
+        this.vehicle.handbrake = true;
+        if (this.stage) spawnEncounterActors(this.stage, this.templates, 'boar_herd', this.vehicle.z, this.day, 'combat');
+        this.prevDrivePhase = 'driving';
+        this.phase = 'onfoot';
+        const elev = this.stage ? this.stage.getElevation(this.vehicle.x, this.vehicle.z) : { y: 0 };
+        this.combat.x = this.vehicle.x + 1.85;
+        this.combat.y = elev.y + 1.55;
+        this.combat.z = this.vehicle.z - 0.5;
+        this.combat.yaw = 0;
+        this.combat.pitch = 0;
+        this.weaponView.group.visible = true;
+        this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+        this.speakHaruka('燃料 +45% 満タン級！でもポンプの音に変異獣が寄ってきたよ、迎撃しよう！（右クリックでズーム狙い！）', {
+          sub: 'WASD移動(Shiftダッシュ) / 右クリック照準 / 左クリック射撃 / [F] 乗車',
+          mood: 'surprised',
+        });
+        return;
+      }
+      if (choice === 'ram') {
+        this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 22);
+        this.score += 60;
+        this.audio.play('loot');
+        this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+        this.speakHaruka('静かに燃料 +22% 補給完了！音も立てずにスマートだったね！', { mood: 'happy' });
+        return;
+      }
+      this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+      this.speakHaruka('無理せずそのまま先へ進もう！', { mood: 'normal' });
+      return;
+    }
+
+    if (enc.kind === 'stranded_survivor') {
+      if (choice === 'fight') {
+        this.vehicle.fuel = Math.max(5, this.vehicle.fuel - 15);
+        this.inventory.addItemAutoFit('engine_part');
+        this.inventory.addItemAutoFit('scrap');
+        this.score += 110;
+        this.audio.play('cheer');
+        this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+        this.speakHaruka('燃料と交換で「機械部品」と「装甲材」をゲット！荷台 [I] で軽トラを改造できるよ！', { mood: 'happy' });
+        return;
+      }
+      if (choice === 'ram') {
+        this.combat.reserveAmmo = Math.max(0, this.combat.reserveAmmo - 8);
+        this.vehicle.hull = Math.min(this.vehicle.maxHull, this.vehicle.hull + 45);
+        this.combat.hp = Math.min(this.combat.maxHp, this.combat.hp + 30);
+        this.score += 90;
+        this.audio.play('cheer');
+        this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+        this.speakHaruka('軽トラの足回りまでバッチリ整備してもらったよ！（耐久+45 / 体力+30）', { mood: 'happy' });
+        return;
+      }
+      this.score += 45;
+      this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+      this.speakHaruka('お互い気をつけてシンヨコハマを目指そうね！', { mood: 'happy' });
+      return;
+    }
+
     if (choice === 'fight') {
       this.vehicle.speed = 0;
       this.vehicle.handbrake = true;
@@ -863,6 +950,9 @@ class KtoraTravelGame {
         return;
       }
       this.phase = this.prevDrivePhase;
+      this.adsActive = false;
+      this.camera.fov = 70;
+      this.camera.updateProjectionMatrix();
       this.weaponView.group.visible = false;
       this.audio.play('ui');
       this.speakHaruka('おかえり！サイドブレーキ [B] を解除して出発しよう！', { mood: 'happy' });
@@ -936,41 +1026,63 @@ class KtoraTravelGame {
     this.weaponView.muzzleFlash.material.opacity = 0.95;
 
     this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
-    const dmg = this.inventory.hasRifleMod() ? 38 : 26;
+    const baseDmg = this.inventory.hasRifleMod() ? 38 : 26;
+    let impactPoint = this.camera.position.clone().addScaledVector(this.raycaster.ray.direction, 36);
     if (this.stage) {
       let best = null;
-      let bestDist = 45;
+      let bestDist = 48;
+      let isHeadshot = false;
       const ray = this.raycaster.ray;
       for (const e of this.stage.enemies) {
         if (!e.alive) continue;
         const center = new THREE.Vector3(e.mesh.position.x, e.mesh.position.y + 0.95, e.mesh.position.z);
-        const distToRay = ray.distanceToPoint(center);
+        const head = new THREE.Vector3(e.mesh.position.x, e.mesh.position.y + 1.45, e.mesh.position.z);
+        const distToHead = ray.distanceToPoint(head);
+        const distToBody = ray.distanceToPoint(center);
         const distFromCam = center.distanceTo(this.camera.position);
-        if (distToRay < (e.kind === 'boar' ? 0.95 : 0.85) && distFromCam < bestDist) {
+        const hitRad = e.kind === 'boar' ? 0.98 : 0.88;
+        if ((distToHead < 0.42 || distToBody < hitRad) && distFromCam < bestDist) {
           const toTarget = center.clone().sub(this.camera.position).normalize();
           if (toTarget.dot(ray.direction) > 0.8) {
             bestDist = distFromCam;
             best = e;
+            isHeadshot = distToHead < 0.42;
+            impactPoint = isHeadshot ? head : center;
           }
         }
       }
       if (best) {
+        const dmg = isHeadshot ? Math.round(baseDmg * 1.55) : baseDmg;
         best.hp -= dmg;
-        best.hitFlash = 0.2;
-        this.combat.hitMarker = 0.16;
-        this.audio.play('hit');
+        best.hitFlash = isHeadshot ? 0.34 : 0.2;
+        this.combat.hitMarker = isHeadshot ? 0.26 : 0.16;
+        this.audio.play('hit', isHeadshot ? 1.35 : 1.0);
+        this.smoke.spawn(impactPoint.x, impactPoint.y, impactPoint.z, isHeadshot ? '#facc15' : '#f87171', 0.45, 0.3, 0.6);
         if (best.hp <= 0) {
           best.alive = false;
           best.mesh.visible = false;
-          this.score += 120;
+          this.score += isHeadshot ? 170 : 120;
           this.inventory.addItemAutoFit(best.kind === 'sentry' ? 'engine_part' : 'ammo');
           this.audio.play('loot');
-          if (this.stage.enemies.filter((x) => x.alive).length === 0) {
+          if (isHeadshot) {
+            this.speakHaruka('ナイス・ヘッドショット！！一撃で仕留めたね！', {
+              mood: 'happy',
+              category: 'crit_kill',
+              cooldownSec: 8,
+            });
+          } else if (this.stage.enemies.filter((x) => x.alive).length === 0) {
             this.speakHaruka('周囲の敵を片付けたよ！物資を回収して軽トラに戻ろう！', { mood: 'happy' });
           }
         }
       }
     }
+
+    // Draw visible 3D bullet tracer beam
+    const muzzleWorld = new THREE.Vector3(0.18, -0.14, -0.6).applyMatrix4(this.camera.matrixWorld);
+    this.tracerLine.geometry.setFromPoints([muzzleWorld, impactPoint]);
+    this.tracerLine.material.opacity = 0.92;
+    this.tracerTimer = 0.08;
+
     if (this.combat.ammo === 0 && this.combat.reserveAmmo > 0) this.startReload();
   }
 
@@ -1120,9 +1232,10 @@ class KtoraTravelGame {
     const targetSteer = Math.max(-1, Math.min(1, steerL - steerR + gp.steer));
     const steer = v.steer + (targetSteer - v.steer) * Math.min(1, dt * 9.5);
 
-    // 2. Sample terrain elevation & slope along vehicle heading
+    // 2. Sample terrain elevation, slope & road surface (asphalt / dirt / puddle)
     const elev = this.stage ? this.stage.getElevation(v.x, v.z) : { y: 0, slopeForward: 0 };
     const slopeAlongHeading = elev.slopeForward * Math.cos(v.heading);
+    const surface = this.stage?.getSurface ? this.stage.getSurface(v.x, v.z) : 'asphalt';
 
     // 3. Step our verified 240Hz real MT drivetrain physics!
     const ev = stepVehiclePhysics(
@@ -1135,6 +1248,8 @@ class KtoraTravelGame {
         steer,
         slopeRad: slopeAlongHeading,
         weather: this.weather,
+        surface,
+        fourWheelDrive: v.fourWheelDrive,
         engineUpgrade: this.inventory.upgrades.engine,
         transmissionMode: this.transmissionMode,
         consumeFuel: this.phase === 'driving',
@@ -1142,6 +1257,29 @@ class KtoraTravelGame {
       },
       dt
     );
+
+    // Surface dust / puddle splash particles & Haruka situational coaching
+    if (Math.abs(v.speed) > 2.2) {
+      const rearX = v.x + Math.sin(v.heading) * 1.15;
+      const rearZ = v.z + Math.cos(v.heading) * 1.15;
+      if (surface === 'dirt' && Math.random() < dt * 16) {
+        this.smoke.spawn(rearX, v.y + 0.16, rearZ, '#a88966', 1.1, 0.75, 0.65);
+        if (!v.fourWheelDrive) {
+          this.speakHaruka('未舗装のダート区間だよ！滑りやすいから [G] で4WDに切り替えると安定するよ！', {
+            mood: 'focused',
+            category: 'dirt_tip',
+            cooldownSec: 26,
+          });
+        }
+      } else if (surface === 'puddle' && Math.random() < dt * 24) {
+        this.smoke.spawn(rearX, v.y + 0.22, rearZ, '#bae6fd', 1.35, 0.55, 1.35);
+        this.speakHaruka('わっ、水たまり！ハンドル取られないように気をつけて！', {
+          mood: 'surprised',
+          category: 'puddle_tip',
+          cooldownSec: 18,
+        });
+      }
+    }
 
     // Handle drivetrain events (stall, rev-match, hill bite, fuel empty, smoke)
     if (v.engineOn) {
@@ -1445,6 +1583,10 @@ class KtoraTravelGame {
     if (this.weaponView.muzzleFlash.material.opacity > 0) {
       this.weaponView.muzzleFlash.material.opacity = Math.max(0, this.weaponView.muzzleFlash.material.opacity - dt * 14);
     }
+    if (this.tracerTimer > 0) {
+      this.tracerTimer = Math.max(0, this.tracerTimer - dt);
+      this.tracerLine.material.opacity = (this.tracerTimer / 0.08) * 0.92;
+    }
     if (c.reloading > 0) {
       c.reloading -= dt;
       if (c.reloading <= 0) {
@@ -1458,8 +1600,17 @@ class KtoraTravelGame {
     if (this.keys.has('ArrowRight')) c.yaw -= 2.2 * dt;
     const fwd = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
     const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    c.x += (-Math.sin(c.yaw) * fwd + Math.cos(c.yaw) * strafe) * 5.4 * dt;
-    c.z += (-Math.cos(c.yaw) * fwd - Math.sin(c.yaw) * strafe) * 5.4 * dt;
+    const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.adsActive;
+    const moveSpeed = this.adsActive ? 3.2 : sprinting ? 8.0 : 5.4;
+    c.x += (-Math.sin(c.yaw) * fwd + Math.cos(c.yaw) * strafe) * moveSpeed * dt;
+    c.z += (-Math.cos(c.yaw) * fwd - Math.sin(c.yaw) * strafe) * moveSpeed * dt;
+
+    // Smooth ADS FOV zoom (70 -> 48 deg)
+    const targetFov = this.adsActive ? 48 : 70;
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 14);
+      this.camera.updateProjectionMatrix();
+    }
 
     const elev = this.stage ? this.stage.getElevation(c.x, c.z) : { y: 0 };
     c.y = elev.y + 1.55;
@@ -1467,8 +1618,10 @@ class KtoraTravelGame {
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.set(c.pitch, c.yaw, 0);
 
-    const bob = Math.abs(fwd) + Math.abs(strafe) > 0 ? Math.sin(this.simTime * 10) * 0.014 : 0;
-    this.weaponView.group.position.set(0.24, -0.22 + bob + c.weaponRecoil * 0.03, -0.42 + c.weaponRecoil * 0.06);
+    const bob = Math.abs(fwd) + Math.abs(strafe) > 0 ? Math.sin(this.simTime * (sprinting ? 14 : 10)) * 0.014 : 0;
+    const adsX = this.adsActive ? 0.06 : 0.24;
+    const adsY = this.adsActive ? -0.16 : -0.22;
+    this.weaponView.group.position.set(adsX, adsY + bob + c.weaponRecoil * 0.03, -0.42 + c.weaponRecoil * 0.06);
     this.weaponView.group.rotation.x = c.weaponRecoil * 0.12;
 
     if (this.stage) {
@@ -1581,6 +1734,18 @@ class KtoraTravelGame {
     const fwdDot = dx * -Math.sin(heading) + dz * -Math.cos(heading);
     const rightDot = dx * Math.cos(heading) + dz * -Math.sin(heading);
     this.ui.updateNavGuide(true, target.label, Math.hypot(dx, dz), Math.atan2(rightDot, fwdDot));
+  }
+
+  toggle4WD() {
+    this.vehicle.fourWheelDrive = !this.vehicle.fourWheelDrive;
+    this.ui.set4wdUi(this.vehicle.fourWheelDrive);
+    this.audio.play('shift', this.vehicle.fourWheelDrive ? 0.78 : 1.05);
+    this.speakHaruka(
+      this.vehicle.fourWheelDrive
+        ? '4WD（四輪駆動）ON！雨やダート、急な坂道でもグイグイ登れるよ！（燃費は少し増えるから舗装路では2WDに戻してね）'
+        : '2WD（後輪駆動）に戻したよ！舗装路はこっちの方が軽快で燃費もいいんだよね！',
+      { mood: 'happy', category: '4wd_toggle', cooldownSec: 3 }
+    );
   }
 
   toggleCamera() {
