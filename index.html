@@ -1,0 +1,1116 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <link rel="icon" href="data:,">
+  <title>K-tora travel — 終末軽トラ・ロードトリップ</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/addons/"
+    }
+  }
+  </script>
+  <style>
+    @font-face {
+      font-family: 'SpaceMono';
+      src: url('assets/fonts/SpaceMono-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'SpaceMono';
+      src: url('assets/fonts/SpaceMono-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-display: swap;
+    }
+
+    :root {
+      --bg-panel: rgba(12, 16, 21, 0.84);
+      --border-warm: rgba(245, 190, 95, 0.45);
+      --amber: #f59e0b;
+      --gold: #fbbf24;
+      --cyan: #38bdf8;
+      --emerald: #34d399;
+      --red: #ef4444;
+      --text: #f3efe6;
+      --muted: #9ca3af;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #0e1216;
+      color: var(--text);
+      font-family: 'Hiragino Sans', 'Yu Gothic UI', 'Meiryo', 'SpaceMono', sans-serif;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100vw;
+      height: 100dvh;
+      touch-action: none;
+    }
+    #ui-root {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .hidden { display: none !important; }
+
+    /* Vignettes */
+    #damage-vignette, #toxic-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+    }
+    #damage-vignette {
+      background: radial-gradient(circle, transparent 48%, rgba(220, 38, 38, 0.82) 100%);
+      transition: opacity 0.08s linear;
+    }
+    #toxic-vignette {
+      background: radial-gradient(circle, transparent 42%, rgba(118, 168, 42, 0.52) 100%);
+      transition: opacity 0.6s ease;
+    }
+
+    /* Title Screen */
+    #title-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+      background: linear-gradient(180deg, rgba(10, 14, 18, 0.62) 0%, rgba(10, 14, 18, 0.14) 44%, rgba(10, 14, 18, 0.86) 100%);
+      pointer-events: auto;
+    }
+    .title-card {
+      text-align: center;
+      margin-top: 1.5vh;
+      background: rgba(14, 19, 24, 0.78);
+      border: 1.5px solid var(--border-warm);
+      border-radius: 16px;
+      padding: 18px 32px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(8px);
+    }
+    .title-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-family: 'SpaceMono', monospace;
+      letter-spacing: 0.16em;
+      color: var(--gold);
+      border: 1px solid rgba(251, 191, 36, 0.5);
+      padding: 3px 12px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    .title-main {
+      font-size: clamp(26px, 4.4vw, 46px);
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: #fff9ed;
+      text-shadow: 0 4px 14px rgba(0, 0, 0, 0.75);
+    }
+    .title-sub {
+      margin-top: 6px;
+      font-size: clamp(12px, 1.5vw, 15px);
+      color: #d6d0c4;
+    }
+    .title-bottom {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      max-width: 420px;
+    }
+    .mode-switch-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      width: 100%;
+    }
+    .mode-btn {
+      padding: 9px 10px;
+      border-radius: 10px;
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      background: rgba(16, 22, 28, 0.82);
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .mode-btn.active {
+      border-color: var(--gold);
+      background: rgba(245, 158, 11, 0.22);
+      color: #fffbeb;
+      box-shadow: 0 0 14px rgba(245, 158, 11, 0.28);
+    }
+    .primary-btn {
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 22px;
+      border-radius: 12px;
+      border: 2px solid var(--gold);
+      background: linear-gradient(180deg, #ea922c 0%, #c66214 100%);
+      color: #fffdf7;
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
+    .primary-btn:hover { filter: brightness(1.08); }
+    .primary-btn:disabled { opacity: 0.6; cursor: wait; }
+    .secondary-btn {
+      width: 100%;
+      min-height: 40px;
+      padding: 8px 16px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(20, 27, 34, 0.85);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .title-hint {
+      font-size: 11.5px;
+      color: #d4cec0;
+      background: rgba(12, 16, 21, 0.8);
+      padding: 8px 12px;
+      border-radius: 8px;
+      text-align: center;
+      line-height: 1.55;
+      width: 100%;
+    }
+
+    /* Top HUD */
+    #hud-top {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      right: max(12px, env(safe-area-inset-right));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .hud-pill {
+      background: var(--bg-panel);
+      border: 1px solid rgba(240, 200, 120, 0.32);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12.5px;
+      font-weight: 700;
+      font-family: 'SpaceMono', 'Hiragino Sans', sans-serif;
+      backdrop-filter: blur(4px);
+    }
+    .hud-pill.accent { border-color: var(--gold); color: #fde68a; }
+    .hud-pill.weather-warn { border-color: var(--amber); background: rgba(70, 44, 10, 0.88); color: #fef08a; }
+    .hud-btn {
+      pointer-events: auto;
+      min-height: 34px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: var(--bg-panel);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .hud-btn:hover { border-color: var(--gold); }
+    .hud-btn.mode-mt { border-color: #38bdf8; color: #bae6fd; }
+    .hud-btn.mode-seq { border-color: #34d399; color: #a7f3d0; }
+
+    /* Navigation Compass (Top-Right below HUD) */
+    #nav-guide {
+      position: fixed;
+      top: 56px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg-panel);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      border-radius: 12px;
+      padding: 7px 12px;
+      backdrop-filter: blur(4px);
+    }
+    #nav-arrow {
+      width: 26px;
+      height: 26px;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      color: var(--gold);
+      transition: transform 0.08s linear;
+    }
+    #nav-label { font-size: 11.5px; color: #e2e8f0; font-weight: 700; }
+    #nav-dist { font-size: 13px; font-family: 'SpaceMono', monospace; color: var(--gold); font-weight: 700; }
+
+    /* Radio Toast */
+    #radio-toast {
+      position: fixed;
+      top: 56px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(14, 20, 26, 0.9);
+      border: 1px solid var(--gold);
+      border-radius: 999px;
+      padding: 6px 16px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fef3c7;
+    }
+
+    /* Haruka Dialogue Box */
+    #haruka-box {
+      position: fixed;
+      top: 56px;
+      left: 12px;
+      max-width: min(420px, calc(100vw - 24px));
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(15, 20, 26, 0.88);
+      border: 1.5px solid rgba(245, 196, 100, 0.62);
+      border-radius: 13px;
+      padding: 8px 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+      pointer-events: auto;
+      backdrop-filter: blur(6px);
+    }
+    #haruka-box.mood-happy { border-color: #fbbf24; }
+    #haruka-box.mood-worried { border-color: #60a5fa; }
+    #haruka-box.mood-surprised { border-color: #f87171; }
+    #haruka-box.mood-focused { border-color: #34d399; }
+    .haruka-avatar {
+      position: relative;
+      width: 54px;
+      height: 54px;
+      flex-shrink: 0;
+    }
+    #haruka-portrait {
+      width: 54px;
+      height: 54px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+      background: #1e293b;
+    }
+    #haruka-mood-badge {
+      position: absolute;
+      right: -4px;
+      bottom: -4px;
+      font-size: 14px;
+      background: #0f172a;
+      border-radius: 999px;
+      padding: 1px 3px;
+    }
+    #haruka-text { font-size: 12.5px; line-height: 1.45; color: #f8fafc; }
+    #haruka-sub { margin-top: 4px; font-size: 11px; color: var(--gold); font-weight: 700; }
+    #tutorial-btns {
+      margin-top: 6px;
+      display: flex;
+      gap: 6px;
+    }
+    .mini-btn {
+      pointer-events: auto;
+      padding: 4px 9px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(30, 41, 59, 0.85);
+      color: #f1f5f9;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mini-btn.accent { border-color: var(--gold); background: rgba(217, 119, 6, 0.45); color: #fffbeb; }
+    .mini-btn.danger { border-color: var(--red); background: rgba(185, 28, 28, 0.45); }
+
+    /* Action Prompt & Rev-Match Banner */
+    #action-prompt {
+      position: fixed;
+      bottom: 195px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(14, 20, 26, 0.88);
+      border: 1.5px solid var(--gold);
+      border-radius: 999px;
+      padding: 7px 18px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #fef3c7;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    }
+    #revmatch-banner {
+      position: fixed;
+      top: 115px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 16px;
+      border-radius: 8px;
+      font-family: 'SpaceMono', sans-serif;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      pointer-events: none;
+    }
+    #revmatch-banner.perfect { background: rgba(16, 185, 129, 0.88); color: #052e16; }
+    #revmatch-banner.rough { background: rgba(245, 158, 11, 0.9); color: #1c1917; }
+    #revmatch-banner.overrev { background: rgba(239, 68, 68, 0.92); color: #fff; }
+
+    /* Driving Bottom Cockpit HUD */
+    #drive-hud {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: max(10px, env(safe-area-inset-bottom));
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    /* Left: 3-Pedal Telemetry + Steering/Ignition */
+    .pedal-deck {
+      pointer-events: auto;
+      background: var(--bg-panel);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      backdrop-filter: blur(6px);
+    }
+    .pedal-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .pedal-track {
+      position: relative;
+      width: 34px;
+      height: 112px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1.5px solid rgba(148, 163, 184, 0.35);
+      overflow: hidden;
+      cursor: ns-resize;
+      touch-action: none;
+    }
+    .pedal-bite-band {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 20%;
+      height: 56%;
+      background: rgba(52, 211, 153, 0.16);
+      border-top: 1px dashed rgba(52, 211, 153, 0.65);
+      border-bottom: 1px dashed rgba(52, 211, 153, 0.65);
+      pointer-events: none;
+    }
+    .pedal-fill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 0%;
+      transition: height 0.03s linear;
+    }
+    #pedal-clutch-fill { background: linear-gradient(0deg, #0284c7, #38bdf8); }
+    #pedal-brake-fill { background: linear-gradient(0deg, #b91c1c, #f87171); }
+    #pedal-gas-fill { background: linear-gradient(0deg, #d97706, #fbbf24); }
+    .pedal-lbl { font-size: 10px; font-weight: 700; color: #cbd5e1; }
+    .pedal-val { font-size: 10px; font-family: 'SpaceMono', monospace; color: #94a3b8; }
+
+    .left-aux {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 96px;
+    }
+    .aux-btn {
+      pointer-events: auto;
+      padding: 7px 6px;
+      border-radius: 8px;
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      background: rgba(24, 32, 42, 0.9);
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      text-align: center;
+    }
+    .aux-btn.warn { border-color: var(--amber); background: rgba(180, 83, 9, 0.65); color: #fef3c7; }
+    .aux-btn.hb-on { border-color: var(--red); background: rgba(185, 28, 28, 0.78); color: #fff; }
+    .steer-pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+    }
+
+    /* Center: Sleek Automotive Cluster */
+    .dash-cluster {
+      background: var(--bg-panel);
+      border: 1.5px solid rgba(245, 190, 95, 0.38);
+      border-radius: 16px;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    }
+    .tach-wrap {
+      position: relative;
+      width: 122px;
+      height: 110px;
+    }
+    .tach-wrap svg { width: 122px; height: 110px; overflow: visible; }
+    .tach-center-txt {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      padding-bottom: 8px;
+      pointer-events: none;
+    }
+    #dash-rpm-val {
+      font-family: 'SpaceMono', monospace;
+      font-size: 14px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .tach-unit { font-size: 9px; color: var(--muted); }
+
+    .center-telemetry {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      min-width: 145px;
+    }
+    .speed-row {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+    }
+    #dash-speed {
+      font-family: 'SpaceMono', monospace;
+      font-size: 36px;
+      font-weight: 700;
+      line-height: 1;
+      color: #fff;
+    }
+    .speed-unit { font-size: 11px; color: var(--muted); font-family: 'SpaceMono', monospace; }
+    .status-badges {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px;
+    }
+    .badge {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      color: #cbd5e1;
+    }
+    .badge.lit { border-color: var(--cyan); background: rgba(2, 132, 199, 0.35); color: #e0f2fe; }
+    .badge.bite { border-color: var(--emerald); background: rgba(16, 185, 129, 0.35); color: #d1fae5; }
+    .badge.warn { border-color: var(--red); background: rgba(220, 38, 38, 0.55); color: #fff; }
+    .badge.engb { border-color: var(--amber); background: rgba(217, 119, 6, 0.45); color: #fef3c7; }
+
+    .mini-bars {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .bar-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10px;
+      color: #cbd5e1;
+    }
+    .bar-track {
+      flex: 1;
+      height: 6px;
+      border-radius: 99px;
+      background: rgba(30, 41, 59, 0.95);
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; transition: width 0.1s linear; }
+    #dash-fuel-fill { background: #f59e0b; }
+    #dash-hull-fill { background: #34d399; }
+    #dash-bite-fill { background: #22c55e; }
+
+    /* Right: Interactive H-Pattern Shifter Gate */
+    .shifter-deck {
+      pointer-events: auto;
+      background: var(--bg-panel);
+      border: 1.5px solid rgba(255, 255, 255, 0.22);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      backdrop-filter: blur(6px);
+    }
+    .shifter-deck.grind {
+      border-color: var(--red);
+      box-shadow: 0 0 18px rgba(239, 68, 68, 0.65);
+    }
+    .shifter-header {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 800;
+      color: #e2e8f0;
+    }
+    #dash-gear {
+      font-family: 'SpaceMono', monospace;
+      font-size: 18px;
+      color: var(--gold);
+    }
+    #h-gate {
+      position: relative;
+      width: 144px;
+      height: 110px;
+      border-radius: 10px;
+      background: #0b0f14;
+      border: 1.5px solid #334155;
+      touch-action: none;
+      cursor: grab;
+    }
+    #h-gate:active { cursor: grabbing; }
+    .h-slot-line {
+      position: absolute;
+      background: #273444;
+      border-radius: 3px;
+    }
+    .h-gear-btn {
+      position: absolute;
+      width: 34px;
+      height: 30px;
+      transform: translate(-50%, -50%);
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      background: rgba(30, 41, 59, 0.78);
+      color: #94a3b8;
+      font-family: 'SpaceMono', monospace;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      z-index: 2;
+    }
+    .h-gear-btn.active {
+      border-color: var(--gold);
+      background: rgba(245, 158, 11, 0.35);
+      color: #fffbeb;
+    }
+    .h-gear-btn.gear-r { color: #fca5a5; }
+    #h-knob {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      background: radial-gradient(circle at 35% 30%, #fbbf24, #b45309);
+      border: 2px solid #fffbeb;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.7);
+      pointer-events: none;
+      z-index: 4;
+      transition: left 0.08s ease-out, top 0.08s ease-out;
+    }
+    .seq-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      width: 144px;
+    }
+    .seq-btn {
+      padding: 6px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(30, 41, 59, 0.9);
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .seq-btn.shift-ready {
+      border-color: var(--cyan);
+      background: rgba(2, 132, 199, 0.35);
+    }
+
+    /* FPS HUD */
+    #fps-hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+    }
+    .crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 20px;
+      height: 20px;
+    }
+    .crosshair::before, .crosshair::after {
+      content: '';
+      position: absolute;
+      background: rgba(255, 255, 255, 0.85);
+    }
+    .crosshair::before { left: 9px; top: 0; width: 2px; height: 20px; }
+    .crosshair::after { top: 9px; left: 0; height: 2px; width: 20px; }
+    #fps-hitmarker {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: #ef4444;
+      font-size: 26px;
+      font-weight: 900;
+      opacity: 0;
+    }
+    .fps-bottom {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: var(--bg-panel);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 12px;
+      padding: 10px 16px;
+      pointer-events: auto;
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 12, 16, 0.78);
+      backdrop-filter: blur(6px);
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      pointer-events: auto;
+      z-index: 30;
+    }
+    .modal-card {
+      width: min(760px, 96vw);
+      max-height: 88dvh;
+      overflow-y: auto;
+      background: #131920;
+      border: 1.5px solid var(--border-warm);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .modal-title { font-size: 20px; font-weight: 800; color: #fffbeb; }
+
+    /* Route cards */
+    #route-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+    }
+    .route-card {
+      text-align: left;
+      padding: 14px;
+      border-radius: 12px;
+      border: 1.5px solid rgba(255, 255, 255, 0.18);
+      background: rgba(24, 32, 42, 0.9);
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .route-card:hover { border-color: var(--gold); background: rgba(34, 44, 58, 0.95); }
+    .route-head { display: flex; justify-content: space-between; font-weight: 800; color: #fde68a; font-size: 14px; }
+    .route-sub { font-size: 12px; color: #cbd5e1; line-height: 1.45; }
+    .route-tags { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: #94a3b8; }
+
+    /* Encounter modal */
+    .enc-haruka {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(24, 32, 42, 0.85);
+      border-radius: 10px;
+      padding: 10px;
+      margin: 12px 0;
+    }
+    .enc-haruka img { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; }
+    #enc-options { display: flex; flex-direction: column; gap: 8px; }
+    .enc-opt-btn {
+      text-align: left;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1.5px solid rgba(255, 255, 255, 0.2);
+      background: rgba(24, 32, 42, 0.92);
+      color: #fff;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .enc-opt-btn.opt-primary { border-color: var(--emerald); }
+    .enc-opt-btn.opt-danger { border-color: var(--red); }
+    .enc-opt-label { font-size: 14px; font-weight: 800; }
+    .enc-opt-hint { font-size: 11.5px; color: #cbd5e1; }
+
+    /* Inventory modal */
+    .inv-layout {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 680px) {
+      .inv-layout { grid-template-columns: 1fr; }
+    }
+    #cargo-grid {
+      display: grid;
+      gap: 4px;
+      padding: 8px;
+      background: #0b0f14;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      width: fit-content;
+    }
+    .cargo-cell {
+      width: 44px;
+      height: 44px;
+      border-radius: 6px;
+      border: 1px solid #263241;
+      background: #141c24;
+      color: #fff;
+      font-size: 18px;
+      cursor: pointer;
+    }
+    .cargo-cell.selected { outline: 2.5px solid #fff; }
+    #cargo-tray { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .tray-item {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1.5px solid #64748b;
+      background: #1e293b;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tray-item.selected { outline: 2px solid var(--gold); }
+    .upgrade-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(24, 32, 42, 0.85);
+      margin-bottom: 6px;
+    }
+    .upg-name { font-size: 13px; font-weight: 800; color: #fde68a; }
+    .upg-desc { font-size: 11px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <div id="ui-root">
+    <div id="damage-vignette"></div>
+    <div id="toxic-vignette"></div>
+
+    <!-- Title Screen -->
+    <div id="title-overlay">
+      <div class="title-card">
+        <div class="title-badge">660cc 5MT KEI TRUCK SIMULATOR × ROAD TRIP</div>
+        <div class="title-main">K-tora travel</div>
+        <div class="title-sub">終末軽トラ・ロードトリップ — 本格HパターンMT教習＆廃墟日本横断</div>
+      </div>
+
+      <div class="title-bottom">
+        <div class="mode-switch-row">
+          <button id="title-mode-real" class="mode-btn active">⚙ リアルMT (Hパターン)</button>
+          <button id="title-mode-assist" class="mode-btn">⚡ 簡易シーケンシャル</button>
+        </div>
+        <button id="btn-start" class="primary-btn" disabled>アセット読み込み中...</button>
+        <button id="btn-continue" class="secondary-btn hidden">前回の旅を続ける</button>
+        <button id="btn-start-roadtrip" class="secondary-btn">教習をスキップして旅へ出る</button>
+        <div class="title-hint">
+          <b>[F]</b> エンジン始動 / 降車・乗車　<b>[Space / C / ホイール]</b> クラッチ・半クラッチ　<b>[1-5, R, 0 / マウスHゲート]</b> 変速<br>
+          <b>[W/S]</b> アクセル・ブレーキ　<b>[A/D]</b> ハンドル　<b>[B]</b> サイドブレーキ　<b>[I]</b> 荷台　<b>[R]</b> ラジオ
+        </div>
+      </div>
+    </div>
+
+    <!-- Top HUD -->
+    <div id="hud-top" class="hidden">
+      <div class="hud-group">
+        <span id="hud-day" class="hud-pill accent">教習所コース</span>
+        <span id="hud-dist" class="hud-pill">卒業ゲートまで 408m</span>
+        <span id="hud-weather" class="hud-pill">☀ 晴天</span>
+        <span id="hud-score" class="hud-pill">SCORE 0</span>
+      </div>
+      <div class="hud-group">
+        <button id="btn-mode-toggle" class="hud-btn mode-mt">⚙ リアルMT</button>
+        <button id="btn-radio" class="hud-btn">📻 TAPE A [R]</button>
+        <button id="btn-open-inv" class="hud-btn">📦 荷台 [I]</button>
+        <button id="btn-dismount" class="hud-btn hidden">🚪 降車 [F]</button>
+        <button id="btn-mute" class="hud-btn">🔊</button>
+      </div>
+    </div>
+
+    <div id="radio-toast" class="hidden"></div>
+    <div id="revmatch-banner" class="hidden"></div>
+
+    <!-- Navigation Compass -->
+    <div id="nav-guide" class="hidden">
+      <div id="nav-arrow">▲</div>
+      <div>
+        <div id="nav-label">チェックポイント</div>
+        <div id="nav-dist">55m</div>
+      </div>
+    </div>
+
+    <!-- Haruka Dialogue -->
+    <div id="haruka-box" class="hidden">
+      <div class="haruka-avatar">
+        <img id="haruka-portrait" src="assets/ui/haruka_portrait.png" alt="Haruka">
+        <span id="haruka-mood-badge">😊</span>
+      </div>
+      <div style="flex:1; min-width:0;">
+        <div id="haruka-text"></div>
+        <div id="haruka-sub"></div>
+        <div id="tutorial-btns" class="hidden">
+          <button id="btn-retry-tut" class="mini-btn">区間やり直し</button>
+          <button id="btn-skip-tut" class="mini-btn accent">教習スキップ → 旅へ</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="action-prompt" class="hidden"></div>
+
+    <!-- Driving HUD -->
+    <div id="drive-hud" class="hidden">
+      <!-- Left: 3-Pedal Telemetry & Aux -->
+      <div class="pedal-deck">
+        <div class="pedal-col">
+          <div id="pedal-clutch" class="pedal-track" title="ドラッグ or Space / C / ホイールで操作">
+            <div class="pedal-bite-band" title="半クラッチ帯"></div>
+            <div id="pedal-clutch-fill" class="pedal-fill"></div>
+          </div>
+          <div class="pedal-lbl">クラッチ</div>
+          <div id="pedal-clutch-val" class="pedal-val">0%</div>
+        </div>
+        <div class="pedal-col">
+          <div id="pedal-brake" class="pedal-track">
+            <div id="pedal-brake-fill" class="pedal-fill"></div>
+          </div>
+          <div class="pedal-lbl">ブレーキ</div>
+          <div id="pedal-brake-val" class="pedal-val">0%</div>
+        </div>
+        <div class="pedal-col">
+          <div id="pedal-gas" class="pedal-track">
+            <div id="pedal-gas-fill" class="pedal-fill"></div>
+          </div>
+          <div class="pedal-lbl">アクセル</div>
+          <div id="pedal-gas-val" class="pedal-val">0%</div>
+        </div>
+        <div class="left-aux">
+          <button id="vbtn-ignite" class="aux-btn warn">OFF [F]</button>
+          <button id="vbtn-handbrake" class="aux-btn hb-on">サイドB ON</button>
+          <div class="steer-pair">
+            <button id="vbtn-left" class="aux-btn">◀</button>
+            <button id="vbtn-right" class="aux-btn">▶</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center: Analog Tachometer & Speedometer -->
+      <div class="dash-cluster">
+        <div class="tach-wrap">
+          <svg viewBox="0 0 120 110">
+            <path d="M 18 92 A 48 48 0 1 1 102 92" fill="none" stroke="#1e293b" stroke-width="9" stroke-linecap="round"/>
+            <path id="tach-redline" d="M 96 36 A 48 48 0 0 1 102 92" fill="none" stroke="rgba(239,68,68,0.55)" stroke-width="9" stroke-linecap="round"/>
+            <path id="tach-arc" d="M 18 92 A 48 48 0 1 1 102 92" fill="none" stroke="#38bdf8" stroke-width="7" stroke-linecap="round" stroke-dasharray="238" stroke-dashoffset="238"/>
+            <line id="tach-needle" x1="60" y1="62" x2="26" y2="86" stroke="#f97316" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="60" cy="62" r="5" fill="#e2e8f0"/>
+          </svg>
+          <div class="tach-center-txt">
+            <div id="dash-rpm-val">0</div>
+            <div class="tach-unit">RPM</div>
+          </div>
+        </div>
+
+        <div class="center-telemetry">
+          <div class="speed-row">
+            <span id="dash-speed">0</span>
+            <span class="speed-unit">km/h</span>
+          </div>
+          <div class="status-badges">
+            <span id="dash-clutch" class="badge">接続中</span>
+            <span id="dash-engb" class="badge engb hidden">エンブレ</span>
+            <span id="dash-slip" class="badge warn hidden">SLIP</span>
+          </div>
+          <div class="mini-bars">
+            <div class="bar-row"><span>半クラ圧</span><div class="bar-track"><div id="dash-bite-fill" class="bar-fill" style="width:0%"></div></div></div>
+            <div class="bar-row"><span>燃料</span><div class="bar-track"><div id="dash-fuel-fill" class="bar-fill" style="width:100%"></div></div></div>
+            <div class="bar-row"><span>耐久</span><div class="bar-track"><div id="dash-hull-fill" class="bar-fill" style="width:100%"></div></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Interactive H-Pattern Shifter -->
+      <div id="dash-gear-box" class="shifter-deck">
+        <div class="shifter-header">
+          <span>5MT H-GATE</span>
+          <span id="dash-gear">N</span>
+        </div>
+        <div id="h-gate">
+          <!-- H-pattern groove rails -->
+          <div class="h-slot-line" style="left:24px; top:18px; width:6px; height:74px;"></div>
+          <div class="h-slot-line" style="left:69px; top:18px; width:6px; height:74px;"></div>
+          <div class="h-slot-line" style="left:114px; top:18px; width:6px; height:74px;"></div>
+          <div class="h-slot-line" style="left:24px; top:52px; width:96px; height:6px;"></div>
+
+          <button class="h-gear-btn" data-gear="1" style="left:27px; top:20px;">1</button>
+          <button class="h-gear-btn" data-gear="3" style="left:72px; top:20px;">3</button>
+          <button class="h-gear-btn" data-gear="5" style="left:117px; top:20px;">5</button>
+          <button class="h-gear-btn active" data-gear="0" style="left:72px; top:55px;">N</button>
+          <button class="h-gear-btn" data-gear="2" style="left:27px; top:90px;">2</button>
+          <button class="h-gear-btn" data-gear="4" style="left:72px; top:90px;">4</button>
+          <button class="h-gear-btn gear-r" data-gear="-1" style="left:117px; top:90px;">R</button>
+          <div id="h-knob" style="left:72px; top:55px;"></div>
+        </div>
+        <div class="seq-row">
+          <button id="vbtn-shift-down" class="seq-btn">DN [Q]</button>
+          <button id="vbtn-shift-up" class="seq-btn">UP [E]</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- FPS HUD -->
+    <div id="fps-hud" class="hidden">
+      <div class="crosshair"></div>
+      <div id="fps-hitmarker">✕</div>
+      <div class="fps-bottom">
+        <div style="width:110px;">
+          <div style="font-size:10px; color:#cbd5e1; margin-bottom:3px;">HP</div>
+          <div class="bar-track" style="height:8px;"><div id="fps-hp-fill" class="bar-fill" style="width:100%; background:#22c55e;"></div></div>
+        </div>
+        <div id="fps-ammo" class="hud-pill">12 / 36</div>
+        <div id="fps-enemies" class="hud-pill">敵: 0 / 物資: 0</div>
+        <button id="vbtn-fire" class="mini-btn danger">射撃 [Click]</button>
+        <button id="vbtn-reload" class="mini-btn">リロード [R]</button>
+        <button id="btn-fps-inv" class="mini-btn">荷台 [I]</button>
+        <button id="btn-fps-board" class="mini-btn accent">乗車 [F]</button>
+      </div>
+    </div>
+
+    <!-- Route Select Modal -->
+    <div id="route-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div id="route-modal-title" class="modal-title">次のルートを選択</div>
+        </div>
+        <div id="route-cards"></div>
+      </div>
+    </div>
+
+    <!-- Encounter Modal -->
+    <div id="encounter-modal" class="modal-backdrop hidden">
+      <div class="modal-card" style="max-width:560px;">
+        <div id="enc-badge" class="title-badge">遭遇</div>
+        <div id="enc-title" class="modal-title" style="margin-bottom:8px;"></div>
+        <div id="enc-desc" style="font-size:13px; color:#cbd5e1; line-height:1.55;"></div>
+        <div class="enc-haruka">
+          <img id="enc-haruka-portrait" src="assets/ui/haruka_surprised.png" alt="Haruka">
+          <div id="enc-haruka-line" style="font-size:13px; color:#fef3c7;"></div>
+        </div>
+        <div id="enc-options"></div>
+      </div>
+    </div>
+
+    <!-- Inventory Modal -->
+    <div id="inventory-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <div class="modal-title">軽トラ荷台・車両改造</div>
+            <div id="cargo-size-label" style="font-size:12px; color:#94a3b8;">荷台サイズ: 4×4</div>
+          </div>
+          <button id="btn-close-inv" class="mini-btn accent">閉じる [I]</button>
+        </div>
+        <div class="inv-layout">
+          <div>
+            <div id="cargo-grid"></div>
+            <div style="font-size:11px; color:#94a3b8; margin-top:8px;">未収納トレイ</div>
+            <div id="cargo-tray"></div>
+          </div>
+          <div>
+            <div id="cargo-selected-info" style="margin-bottom:14px; padding:10px; background:rgba(24,32,42,0.85); border-radius:10px;"></div>
+            <div style="font-size:13px; font-weight:800; color:#fde68a; margin-bottom:8px;">🔧 軽トラ改造</div>
+            <div id="upgrade-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- End Modal -->
+    <div id="end-modal" class="modal-backdrop hidden">
+      <div class="modal-card" style="max-width:480px; text-align:center;">
+        <div id="end-title" class="modal-title" style="margin-bottom:10px;"></div>
+        <div id="end-desc" style="font-size:14px; color:#e2e8f0; white-space:pre-line; line-height:1.6; margin-bottom:18px;"></div>
+        <button id="btn-restart" class="primary-btn">もう一度最初から旅に出る</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
