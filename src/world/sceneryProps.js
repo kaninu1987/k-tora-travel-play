@@ -312,37 +312,132 @@ export function buildInstancedFoliage(stageLength, getCenterX, getY, density = 1
   return group;
 }
 
+function createWeatheredConcreteTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#c5bfb4';
+  ctx.fillRect(0, 0, 256, 256);
+  // Concrete panel joints
+  ctx.strokeStyle = 'rgba(70,66,60,0.32)';
+  ctx.lineWidth = 2;
+  for (let y = 0; y < 256; y += 64) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+  for (let x = 0; x < 256; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 256);
+    ctx.stroke();
+  }
+  // Rain grime streaks from top & moss near bottom
+  for (let i = 0; i < 60; i++) {
+    const x = (i * 37) % 256;
+    const h = 40 + ((i * 53) % 140);
+    const g = ctx.createLinearGradient(x, 0, x, h);
+    g.addColorStop(0, 'rgba(55,52,46,0.22)');
+    g.addColorStop(1, 'rgba(55,52,46,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, 0, 4 + (i % 5), h);
+  }
+  const baseGrad = ctx.createLinearGradient(0, 200, 0, 256);
+  baseGrad.addColorStop(0, 'rgba(42,58,34,0)');
+  baseGrad.addColorStop(1, 'rgba(42,58,34,0.42)');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 200, 256, 56);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 1.5);
+  return tex;
+}
+
 /**
- * Weathered Japanese Driving School Headquarters (教習所校舎) for the tutorial stage.
+ * Detailed Weathered Japanese Driving School Headquarters (教習所校舎).
  */
 export function buildDrivingSchoolBuilding() {
   const g = new THREE.Group();
-  const wallMat = new THREE.MeshStandardMaterial({ color: '#c8c3b8', roughness: 0.9 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.85 });
-  const winMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.3, metalness: 0.4 });
+  const wallTex = createWeatheredConcreteTexture();
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.88, metalness: 0.04 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.72, metalness: 0.25 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.35, metalness: 0.65 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: '#1e3548',
+    roughness: 0.08,
+    metalness: 0.2,
+    clearcoat: 1.0,
+    envMapIntensity: 1.9,
+  });
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(14, 5.2, 8.5), wallMat);
-  body.position.y = 2.6;
+  // Concrete foundation plinth
+  const base = new THREE.Mesh(new THREE.BoxGeometry(14.8, 0.5, 9.2), trimMat);
+  base.position.y = 0.25;
+  base.receiveShadow = true;
+  g.add(base);
+
+  // Main 2-story concrete block
+  const body = new THREE.Mesh(new THREE.BoxGeometry(14.2, 5.4, 8.6), wallMat);
+  body.position.y = 3.2;
   body.castShadow = true;
   body.receiveShadow = true;
   g.add(body);
 
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(14.6, 0.5, 9.1), roofMat);
-  roof.position.y = 5.4;
-  g.add(roof);
+  // Roof parapet & stairwell penthouse + AC units
+  const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(14.6, 0.42, 9.0), trimMat);
+  roofSlab.position.y = 6.0;
+  roofSlab.castShadow = true;
+  g.add(roofSlab);
 
-  for (let i = -2; i <= 2; i++) {
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.3), winMat);
-    win.position.set(i * 2.5, 3.2, 4.28);
-    g.add(win);
+  const acMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.6, metalness: 0.3 });
+  for (const ax of [-4.5, -3.1, 4.2]) {
+    const ac = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.75, 0.65), acMat);
+    ac.position.set(ax, 6.55, -1.8);
+    ac.castShadow = true;
+    g.add(ac);
   }
 
-  // Rooftop signboard
+  // Framed multi-pane windows across 1st and 2nd floor
+  for (let i = -2; i <= 2; i++) {
+    for (const wy of [2.1, 4.35]) {
+      if (wy < 3 && i === 0) continue; // ground center is entrance!
+      const wx = i * 2.55;
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.88, 1.38, 0.14), frameMat);
+      frame.position.set(wx, wy, 4.28);
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.70, 1.20), glassMat);
+      pane.position.set(wx, wy, 4.36);
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.26, 0.04), frameMat);
+      mullion.position.set(wx, wy, 4.37);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.09, 0.24), trimMat);
+      sill.position.set(wx, wy - 0.72, 4.36);
+      g.add(frame, pane, mullion, sill);
+    }
+  }
+
+  // Entrance canopy awning + sliding glass doors
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 1.8), trimMat);
+  awning.position.set(0, 3.05, 5.1);
+  awning.castShadow = true;
+  g.add(awning);
+  for (const px of [-1.45, 1.45]) {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.6, 8), frameMat);
+    pillar.position.set(px, 1.75, 5.8);
+    g.add(pillar);
+  }
+  const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.25, 0.12), glassMat);
+  doorGlass.position.set(0, 1.62, 4.30);
+  g.add(doorGlass);
+
+  // Rooftop signboard with steel support struts
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 112;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#1e3a5f';
+  ctx.fillStyle = '#16324f';
   ctx.fillRect(0, 0, 512, 112);
   ctx.strokeStyle = '#f8fafc';
   ctx.lineWidth = 6;
@@ -354,36 +449,144 @@ export function buildDrivingSchoolBuilding() {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(9.5, 2.1),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 })
+    new THREE.BoxGeometry(9.6, 2.1, 0.16),
+    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.15 })
   );
-  sign.position.set(0, 6.7, 3.9);
+  sign.position.set(0, 7.35, 3.85);
+  sign.castShadow = true;
   g.add(sign);
+  for (const sx of [-3.6, 0, 3.6]) {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.4, 0.12), trimMat);
+    strut.position.set(sx, 6.45, 3.85);
+    g.add(strut);
+  }
 
   return g;
 }
 
 /**
- * Iconic weathered roadside Japanese Vending Machine (自販機).
+ * Detailed Illuminated Roadside Japanese Vending Machine (自販機).
  */
 export function buildVendingMachine() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 1.95, 0.75),
-    new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.65, metalness: 0.25 })
+
+  // Concrete base pad
+  const pad = new THREE.Mesh(
+    new THREE.BoxGeometry(1.45, 0.12, 1.05),
+    new THREE.MeshStandardMaterial({ color: '#78716c', roughness: 0.94 })
   );
-  body.position.y = 0.975;
+  pad.position.y = 0.06;
+  pad.receiveShadow = true;
+  g.add(pad);
+
+  // Main red/white painted steel cabinet
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: '#b91c1c',
+    roughness: 0.42,
+    metalness: 0.25,
+    clearcoat: 0.55,
+  });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.16, 1.96, 0.78), bodyMat);
+  body.position.y = 1.10;
   body.castShadow = true;
+  body.receiveShadow = true;
   g.add(body);
 
-  const display = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.88, 0.78),
-    new THREE.MeshBasicMaterial({ color: '#fef08a' })
+  // Detailed Canvas front showcase (drinks, cold/hot bars, coin panel, pickup slot)
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 440;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#a81919';
+  ctx.fillRect(0, 0, 256, 440);
+  // Illuminated white showcase window
+  ctx.fillStyle = '#fffbeb';
+  ctx.fillRect(16, 22, 224, 215);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(16, 22, 224, 215);
+
+  // 3 shelves of colorful Japanese drinks
+  const drinkColors = ['#16a34a', '#2563eb', '#d97706', '#dc2626', '#78350f', '#0284c7', '#65a30d', '#f59e0b'];
+  for (let row = 0; row < 3; row++) {
+    const sy = 44 + row * 68;
+    for (let col = 0; col < 7; col++) {
+      ctx.fillStyle = drinkColors[(row * 7 + col) % drinkColors.length];
+      ctx.fillRect(26 + col * 29, sy, 20, 36);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillRect(29 + col * 29, sy + 6, 6, 20);
+    }
+    // Cold (blue) / Hot (red) temperature bar
+    ctx.fillStyle = row === 2 ? '#ef4444' : '#0ea5e9';
+    ctx.fillRect(22, sy + 42, 212, 12);
+  }
+  // Control panel + coin slot
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(168, 252, 68, 62);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(178, 262, 48, 16);
+  // Pickup chute
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(24, 336, 208, 72);
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(24, 336, 208, 72);
+
+  const frontTex = new THREE.CanvasTexture(c);
+  frontTex.colorSpace = THREE.SRGBColorSpace;
+  const frontFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.10, 1.88),
+    new THREE.MeshStandardMaterial({
+      map: frontTex,
+      emissive: '#fef3c7',
+      emissiveMap: frontTex,
+      emissiveIntensity: 0.45,
+      roughness: 0.28,
+      metalness: 0.15,
+    })
   );
-  display.position.set(0, 1.32, 0.38);
-  g.add(display);
+  frontFace.position.set(0, 1.10, 0.396);
+  g.add(frontFace);
+
+  // Weather canopy hood over top
+  const hood = new THREE.Mesh(
+    new THREE.BoxGeometry(1.26, 0.08, 0.94),
+    new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.7, metalness: 0.4 })
+  );
+  hood.position.set(0, 2.11, 0.06);
+  hood.rotation.x = 0.08;
+  g.add(hood);
 
   return g;
+}
+
+/**
+ * Builds a high-detail displaced mossy roadside rock boulder (replaces crude low-poly dodecahedron).
+ */
+export function buildWeatheredBoulder(radius = 1.0, seed = 1) {
+  const geo = new THREE.IcosahedronGeometry(radius, 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n1 = Math.sin(x * 3.1 + seed * 1.7) * Math.cos(z * 2.7 - seed) * 0.18;
+    const n2 = Math.sin(y * 4.5 + x * 2.2 + seed * 3.1) * 0.10;
+    const scale = 1.0 + n1 + n2;
+    // Slightly flatten bottom so rocks sit firmly in earth
+    const ySq = y < 0 ? y * 0.72 : y * 0.88;
+    pos.setXYZ(i, x * scale, ySq * scale, z * scale);
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    color: seed % 2 === 0 ? '#5c5852' : '#50524c',
+    roughness: 0.92,
+    metalness: 0.04,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 /**
