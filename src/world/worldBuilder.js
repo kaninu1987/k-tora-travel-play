@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
+  createPhotorealWaterMaterial,
+  getPbrMaterialSuite,
+  upgradeGlbPbrMaterials,
+} from './pbrMaterials.js';
+import {
   augmentTruckCockpit,
   buildDrivingSchoolBuilding,
   buildGuardrailStrip,
@@ -26,23 +31,17 @@ export async function loadAllAssets() {
   asphaltTex.colorSpace = THREE.SRGBColorSpace;
   asphaltTex.wrapS = THREE.RepeatWrapping;
   asphaltTex.wrapT = THREE.RepeatWrapping;
+  asphaltTex.anisotropy = 8;
 
   groundTex.colorSpace = THREE.SRGBColorSpace;
   groundTex.wrapS = THREE.RepeatWrapping;
   groundTex.wrapT = THREE.RepeatWrapping;
+  groundTex.anisotropy = 8;
 
-  const enableShadows = (obj) => {
-    obj.traverse((c) => {
-      if (c.isMesh) {
-        c.castShadow = true;
-        c.receiveShadow = true;
-      }
-    });
-  };
-  enableShadows(truckGltf.scene);
-  enableShadows(harukaGltf.scene);
-  enableShadows(enemiesGltf.scene);
-  enableShadows(propsGltf.scene);
+  upgradeGlbPbrMaterials(truckGltf.scene, 'truck', 8);
+  upgradeGlbPbrMaterials(harukaGltf.scene, 'haruka', 8);
+  upgradeGlbPbrMaterials(enemiesGltf.scene, 'prop', 8);
+  upgradeGlbPbrMaterials(propsGltf.scene, 'prop', 8);
 
   const findTop = (scene, name) => {
     const found = scene.getObjectByName(name);
@@ -76,6 +75,9 @@ export function createSkyDome() {
     uZenith: { value: new THREE.Color('#1f4870') },
     uHorizon: { value: new THREE.Color('#f0a875') },
     uGround: { value: new THREE.Color('#272d26') },
+    uSunDir: { value: new THREE.Vector3(0.42, 0.34, -0.84).normalize() },
+    uSunColor: { value: new THREE.Color('#fff2d1') },
+    uSunStrength: { value: 1.0 },
   };
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -93,19 +95,33 @@ export function createSkyDome() {
       uniform vec3 uZenith;
       uniform vec3 uHorizon;
       uniform vec3 uGround;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunStrength;
       varying vec3 vWorldDir;
       void main() {
-        float h = clamp(vWorldDir.y, -1.0, 1.0);
+        vec3 dir = normalize(vWorldDir);
+        float h = clamp(dir.y, -1.0, 1.0);
         vec3 col = h >= 0.0
           ? mix(uHorizon, uZenith, pow(max(h, 1e-4), 0.50))
           : mix(uHorizon, uGround, pow(max(-h, 1e-4), 0.45));
+
+        // Atmospheric Mie scattering halo + HDR sun disc (feeds UnrealBloomPass!)
+        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+        float mie = pow(sunDot, 12.0) * 0.42 + pow(sunDot, 96.0) * 0.85;
+        float disc = smoothstep(0.9975, 0.9993, sunDot) * 2.6;
+        col += uSunColor * (mie + disc) * uSunStrength * smoothstep(-0.08, 0.05, h);
+
+        // Soft high-altitude wispy cloud bands
+        float cloud = sin(dir.x * 7.0 + dir.z * 3.5) * cos(dir.z * 6.0 - dir.x * 2.5);
+        float cloudMask = smoothstep(0.08, 0.45, h) * smoothstep(0.88, 0.35, h) * smoothstep(0.15, 0.75, cloud * 0.5 + 0.5);
+        col = mix(col, mix(uHorizon * 1.15, vec3(1.0), 0.35), cloudMask * 0.22);
+
         gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
       }
     `,
   });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(320, 24, 16), mat);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(320, 32, 20), mat);
   return { mesh, uniforms };
 }
 
@@ -179,6 +195,9 @@ export function applyWeatherAtmosphere(weather, scene, skyUniforms, sunLight, he
   skyUniforms.uZenith.value.copy(p.zenith);
   skyUniforms.uHorizon.value.copy(p.horizon);
   skyUniforms.uGround.value.copy(p.ground);
+  if (skyUniforms.uSunStrength) {
+    skyUniforms.uSunStrength.value = weather === 'rain' ? 0.12 : weather === 'toxic_fog' ? 0.35 : 1.0;
+  }
   if (scene.fog instanceof THREE.FogExp2) {
     scene.fog.color.copy(p.fogColor);
     scene.fog.density = p.fogDensity;
@@ -195,6 +214,10 @@ export function lerpWeatherAtmosphere(weather, dt, scene, skyUniforms, sunLight,
   skyUniforms.uZenith.value.lerp(p.zenith, k);
   skyUniforms.uHorizon.value.lerp(p.horizon, k);
   skyUniforms.uGround.value.lerp(p.ground, k);
+  if (skyUniforms.uSunStrength) {
+    const targetSun = weather === 'rain' ? 0.12 : weather === 'toxic_fog' ? 0.35 : 1.0;
+    skyUniforms.uSunStrength.value += (targetSun - skyUniforms.uSunStrength.value) * k;
+  }
   if (scene.fog instanceof THREE.FogExp2) {
     scene.fog.color.lerp(p.fogColor, k);
     scene.fog.density += (p.fogDensity - scene.fog.density) * k;
@@ -507,7 +530,7 @@ function createWaypointBeacon() {
 /**
  * Builds a ribbon road mesh following centerX(z) and elevation(z) cleanly.
  */
-function buildRoadRibbon(zStart, zEnd, step, halfWidth, getCenterX, getY, asphaltTex) {
+function buildRoadRibbon(zStart, zEnd, step, halfWidth, getCenterX, getY, asphaltTex, isWet = false) {
   const numRows = Math.ceil(Math.abs(zEnd - zStart) / step) + 1;
   const positions = [];
   const uvs = [];
@@ -537,18 +560,122 @@ function buildRoadRibbon(zStart, zEnd, step, halfWidth, getCenterX, getY, asphal
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const tex = asphaltTex.clone();
-  tex.needsUpdate = true;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  const mat = new THREE.MeshStandardMaterial({
-    map: tex,
-    roughness: 0.86,
-    metalness: 0.05,
+  const pbr = getPbrMaterialSuite();
+  const mat = new THREE.MeshPhysicalMaterial({
+    map: pbr.asphaltMap,
+    normalMap: pbr.asphaltNormal,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: pbr.asphaltRough,
+    roughness: isWet ? 0.34 : 0.92,
+    metalness: isWet ? 0.14 : 0.04,
+    clearcoat: isWet ? 0.85 : 0.08,
+    clearcoatRoughness: isWet ? 0.12 : 0.65,
+    envMapIntensity: isWet ? 1.85 : 0.85,
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/**
+ * Builds a MudRunner-style sculpted 3D mud bog with deep tire ruts, raised churned berms,
+ * glossy wet-mud PBR clearcoat, and shimmering water ribbons pooling inside the ruts.
+ */
+function buildMudBogRibbon(zStart, zEnd, halfWidth, getCenterX, getY) {
+  const group = new THREE.Group();
+  const pbr = getPbrMaterialSuite();
+  const cols = 20;
+  const stepZ = 1.6;
+  const rows = Math.max(4, Math.ceil(Math.abs(zEnd - zStart) / stepZ) + 1);
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let r = 0; r < rows; r++) {
+    const tZ = r / (rows - 1);
+    const z = zStart + (zEnd - zStart) * tZ;
+    const cx = getCenterX(z);
+    const baseY = getY(z);
+    const edgeFade = Math.sin(tZ * Math.PI); // Smooth entry/exit taper
+    const sway = Math.sin(tZ * Math.PI * 3.0) * 0.65;
+
+    for (let c = 0; c <= cols; c++) {
+      const u = c / cols;
+      const localX = (u - 0.5) * 2 * halfWidth;
+      // Sculpted twin deep tire ruts + raised wet mud berms beside each rut
+      const dLeft = Math.abs(localX - (-2.3 + sway));
+      const dRight = Math.abs(localX - (2.3 + sway));
+      const dMid = Math.abs(localX - sway * 0.4);
+      const rutL = Math.exp(-(dLeft * dLeft) / 0.55);
+      const rutR = Math.exp(-(dRight * dRight) / 0.55);
+      const rutM = Math.exp(-(dMid * dMid) / 0.65) * 0.55;
+      const bermL = Math.exp(-Math.pow(dLeft - 1.05, 2) / 0.25);
+      const bermR = Math.exp(-Math.pow(dRight - 1.05, 2) / 0.25);
+      const clodNoise = Math.sin(localX * 3.1 + z * 0.85) * Math.cos(localX * 1.7 - z * 0.6) * 0.055;
+
+      const sideTaper = Math.sin(u * Math.PI);
+      const relief = (-0.11 * Math.max(rutL, rutR, rutM) + 0.14 * Math.max(bermL, bermR) + clodNoise) * edgeFade * sideTaper;
+      const y = baseY + 0.075 * edgeFade + relief;
+
+      positions.push(cx + localX, y, z);
+      uvs.push(u * 1.5, Math.abs(z - zStart) / 5.5);
+    }
+  }
+
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < cols; c++) {
+      const a = r * (cols + 1) + c;
+      const b = a + 1;
+      const d = a + (cols + 1);
+      const e = d + 1;
+      indices.push(a, b, d, b, e, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const mudMat = new THREE.MeshPhysicalMaterial({
+    map: pbr.mudMap,
+    normalMap: pbr.mudNormal,
+    normalScale: new THREE.Vector2(2.2, 2.2),
+    roughnessMap: pbr.mudRough,
+    roughness: 0.72,
+    metalness: 0.06,
+    clearcoat: 0.94,
+    clearcoatRoughness: 0.15,
+    envMapIntensity: 1.75,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+
+  const mudMesh = new THREE.Mesh(geo, mudMat);
+  mudMesh.receiveShadow = true;
+  group.add(mudMesh);
+
+  // Muddy water pooling inside the deep tire troughs (live rippling reflections!)
+  const rutWaterMat = createPhotorealWaterMaterial({
+    color: '#2c2419',
+    opacity: 0.74,
+    repeatX: 2,
+    repeatY: 4,
+    speedX: 0.015,
+    speedY: 0.03,
+    normalScale: 0.45,
+  });
+  for (let z = zStart - 3; z >= zEnd + 3; z -= 6.5) {
+    const cx = getCenterX(z);
+    const y = getY(z);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(halfWidth * 1.45, 6.8), rutWaterMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(cx, y + 0.055, z);
+    group.add(pool);
+  }
+
+  return group;
 }
 
 function addPaintedLine(group, zStart, zEnd, step, offsetX, width, color, getCenterX, getY, dashed = false) {
@@ -813,20 +940,26 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     halfWidth: 7.4,
   });
 
-  // Terrain ground
+  // Terrain ground (PBR normal-mapped overgrown Japanese mountainside)
+  const pbrSuite = getPbrMaterialSuite();
   const groundTex = templates.groundTex.clone();
   groundTex.needsUpdate = true;
   groundTex.repeat.set(42, Math.ceil(stageLength / 4));
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(220, stageLength + 160),
-    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.96 })
+    new THREE.MeshStandardMaterial({
+      map: groundTex,
+      normalMap: pbrSuite.terrainNormal,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughness: 0.94,
+    })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(0, -0.15, -stageLength * 0.5);
   ground.receiveShadow = true;
   group.add(ground);
 
-  // Winding undulating highway ribbon
+  // Winding undulating highway ribbon (glistens with clearcoat wetness in rain!)
   const road = buildRoadRibbon(
     20,
     -stageLength - 35,
@@ -834,7 +967,8 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     6.4,
     getCenterX,
     (z) => getElevation(0, z).y,
-    templates.asphaltTex
+    templates.asphaltTex,
+    route.weather === 'rain'
   );
   group.add(road);
 
@@ -954,22 +1088,25 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     });
   });
 
-  // Surface hazard zones: muddy dirt stretches & glossy road puddles (4WD shines here!)
+  // Surface hazard zones: PBR dirt stretches, MudRunner deep mud bogs, & animated rippling puddles
   const surfaceZones = [];
   const dirtMat = new THREE.MeshStandardMaterial({
-    color: '#6b4f35',
-    roughness: 0.96,
+    map: pbrSuite.dirtMap,
+    normalMap: pbrSuite.dirtNormal,
+    normalScale: new THREE.Vector2(1.5, 1.5),
+    roughnessMap: pbrSuite.dirtRough,
+    roughness: 0.94,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
-  const puddleMat = new THREE.MeshStandardMaterial({
-    color: '#38566e',
-    roughness: 0.14,
-    metalness: 0.55,
-    transparent: true,
-    opacity: 0.78,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
+  const puddleMat = createPhotorealWaterMaterial({
+    color: '#284a63',
+    opacity: 0.80,
+    repeatX: 2,
+    repeatY: 2,
+    speedX: 0.03,
+    speedY: 0.045,
+    normalScale: 0.55,
   });
 
   const dirtSegments = [
@@ -981,11 +1118,30 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     for (let z = seg.zMax; z >= seg.zMin; z -= 8) {
       const cx = getCenterX(z);
       const y = getElevation(cx, z).y;
-      const patch = new THREE.Mesh(new THREE.PlaneGeometry(11.6, 8.4), dirtMat);
+      const patch = new THREE.Mesh(new THREE.PlaneGeometry(11.8, 8.4), dirtMat);
       patch.rotation.x = -Math.PI / 2;
       patch.position.set(cx, y + 0.045, z);
+      patch.receiveShadow = true;
       group.add(patch);
     }
+  }
+
+  // MudRunner Deep Mud Bogs (3D sculpted glossy tire ruts + warning sign!)
+  const mudSegments =
+    day >= 3 || route.weather === 'rain' || route.weather === 'landslide'
+      ? [
+          { zMax: -Math.round(stageLength * 0.29), zMin: -Math.round(stageLength * 0.29) - 28 },
+          { zMax: -Math.round(stageLength * 0.78), zMin: -Math.round(stageLength * 0.78) - 32 },
+        ]
+      : [{ zMax: -Math.round(stageLength * 0.30), zMin: -Math.round(stageLength * 0.30) - 26 }];
+
+  for (const seg of mudSegments) {
+    surfaceZones.push({ type: 'mud', zMin: seg.zMin, zMax: seg.zMax, xCenter: null, radius: 0 });
+    group.add(buildMudBogRibbon(seg.zMax, seg.zMin, 5.9, getCenterX, getYRoad));
+    const signZ = seg.zMax + 7;
+    const mudSign = createRoadSign('MUD');
+    mudSign.position.set(getCenterX(signZ) + 7.2, getYRoad(signZ), signZ);
+    group.add(mudSign);
   }
 
   const puddleCount = Math.max(2, Math.round((route.weather === 'rain' ? 7 : 3) * puddleMult));
@@ -995,7 +1151,7 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     const px = cx + (i % 2 === 0 ? -1.8 : 1.8);
     const py = getElevation(px, pz).y;
     const rad = 2.6 + (i % 2) * 0.8;
-    const puddle = new THREE.Mesh(new THREE.CircleGeometry(rad, 16), puddleMat);
+    const puddle = new THREE.Mesh(new THREE.CircleGeometry(rad, 22), puddleMat);
     puddle.rotation.x = -Math.PI / 2;
     puddle.position.set(px, py + 0.055, pz);
     group.add(puddle);
@@ -1003,6 +1159,9 @@ export function buildRoadStage(templates, route, day, escalation = null) {
   }
 
   const getSurface = (x, z) => {
+    for (const sz of surfaceZones) {
+      if (sz.type === 'mud' && z >= sz.zMin && z <= sz.zMax) return 'mud';
+    }
     for (const sz of surfaceZones) {
       if (sz.type === 'puddle') {
         if (Math.hypot(x - sz.xCenter, z - (sz.zMin + sz.zMax) * 0.5) <= sz.radius) return 'puddle';
@@ -1014,42 +1173,47 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     return 'asphalt';
   };
 
-  // Flooded road crossings (Day 3+ or rainy routes): choose the shallow side or equip Snorkel!
+  // Flooded road crossings (Day 3+ or rainy routes): animated photoreal water, shallow vs deep side!
   const floodedZones = [];
   if (day >= 3 || route.weather === 'rain') {
     const floodSpecs =
       day >= 4 || route.weather === 'rain'
         ? [
-            { zMid: -Math.round(stageLength * 0.36), halfLen: 17, deepSign: 1 },
-            { zMid: -Math.round(stageLength * 0.72), halfLen: 19, deepSign: -1 },
+            { zMid: -Math.round(stageLength * 0.38), halfLen: 17, deepSign: 1 },
+            { zMid: -Math.round(stageLength * 0.69), halfLen: 19, deepSign: -1 },
           ]
-        : [{ zMid: -Math.round(stageLength * 0.68), halfLen: 17, deepSign: 1 }];
+        : [{ zMid: -Math.round(stageLength * 0.66), halfLen: 17, deepSign: 1 }];
 
-    const shallowMat = new THREE.MeshStandardMaterial({
-      color: '#2c7a8c',
-      roughness: 0.12,
-      metalness: 0.45,
-      transparent: true,
-      opacity: 0.68,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
+    const shallowMat = createPhotorealWaterMaterial({
+      color: '#257c8f',
+      opacity: 0.72,
+      repeatX: 3,
+      repeatY: 2,
+      speedX: 0.04,
+      speedY: 0.075,
+      normalScale: 0.65,
     });
-    const deepMat = new THREE.MeshStandardMaterial({
-      color: '#081e30',
-      roughness: 0.08,
-      metalness: 0.62,
-      transparent: true,
-      opacity: 0.88,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
+    const deepMat = createPhotorealWaterMaterial({
+      color: '#061a2c',
+      opacity: 0.90,
+      repeatX: 2,
+      repeatY: 2,
+      speedX: -0.035,
+      speedY: 0.09,
+      normalScale: 0.78,
     });
-    const safePoleMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.35 });
-    const dangerPoleMat = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#b91c1c', emissiveIntensity: 0.45 });
+    const safePoleMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 1.5 });
+    const dangerPoleMat = new THREE.MeshStandardMaterial({ color: '#f87171', emissive: '#ef4444', emissiveIntensity: 1.7 });
 
     for (const spec of floodSpecs) {
       const zMin = spec.zMid - spec.halfLen;
       const zMax = spec.zMid + spec.halfLen;
       floodedZones.push({ zMin, zMax, deepSign: spec.deepSign, maxDepth: day >= 4 ? 0.84 : 0.74 });
+
+      const fSignZ = zMax + 8;
+      const fSign = createRoadSign('FLOOD');
+      fSign.position.set(getCenterX(fSignZ) + 7.2, getYRoad(fSignZ), fSignZ);
+      group.add(fSign);
 
       for (let z = zMax; z >= zMin; z -= 6) {
         const cx = getCenterX(z);
@@ -1065,16 +1229,16 @@ export function buildRoadStage(templates, route, day, escalation = null) {
         group.add(deepChannel);
       }
 
-      // Roadside depth marker poles (blue = shallow safe line, red = deep hydrolock hazard)
+      // Roadside depth marker poles (blooming blue = shallow safe line, red = deep hydrolock hazard)
       for (const pz of [zMax - 2, spec.zMid, zMin + 2]) {
         const cx = getCenterX(pz);
         const y = getElevation(cx, pz).y;
-        const safePole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.8, 8), safePoleMat);
-        safePole.position.set(cx - spec.deepSign * 5.8, y + 0.9, pz);
+        const safePole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.85, 8), safePoleMat);
+        safePole.position.set(cx - spec.deepSign * 5.8, y + 0.92, pz);
         group.add(safePole);
 
-        const dangerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.8, 8), dangerPoleMat);
-        dangerPole.position.set(cx + spec.deepSign * 5.8, y + 0.9, pz);
+        const dangerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.85, 8), dangerPoleMat);
+        dangerPole.position.set(cx + spec.deepSign * 5.8, y + 0.92, pz);
         group.add(dangerPole);
       }
     }

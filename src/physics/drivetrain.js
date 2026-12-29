@@ -135,6 +135,7 @@ export function stepVehiclePhysics(v, inputs, dt) {
     stalledNow: false,
     fuelDepletedNow: false,
     hydrolockedNow: false,
+    mudRockProgress: false,
     revMatchEvent: 'none',
     overRevDamage: 0,
     handbrakeBiteDetected: false,
@@ -216,11 +217,28 @@ export function stepVehiclePhysics(v, inputs, dt) {
   }
 
   const isRain = inputs.weather === 'rain';
-  const surfaceGrip = waterDepth >= 0.25 ? 0.52 : surface === 'puddle' ? 0.56 : surface === 'dirt' ? 0.72 : 1.0;
-  const tireGrip = (isRain ? 0.64 : 1.0) * surfaceGrip;
+  const isMud = surface === 'mud';
+  const mudSink = v.mudSink || 0;
+  const surfaceGrip = isMud
+    ? Math.max(0.28, 0.46 - mudSink * 0.14)
+    : waterDepth >= 0.25
+      ? 0.52
+      : surface === 'puddle'
+        ? 0.56
+        : surface === 'dirt'
+          ? 0.72
+          : 1.0;
+  const tireGrip = (isRain && !isMud ? 0.64 : isRain && isMud ? 0.88 : 1.0) * surfaceGrip;
   const drivenWeightShare = is4WD ? 0.84 : 0.56;
-  const surfaceRollDrag = surface === 'dirt' ? 295 : waterDepth >= 0.25 ? 240 + waterDepth * 260 : 145;
-  const puddleSplashDrag = (surface === 'puddle' ? 16.0 : 0) + waterDepth * 44.0;
+  const surfaceRollDrag = isMud
+    ? 440 + mudSink * 1020
+    : surface === 'dirt'
+      ? 295
+      : waterDepth >= 0.25
+        ? 240 + waterDepth * 260
+        : 145;
+  const puddleSplashDrag = (surface === 'puddle' ? 16.0 : 0) + (isMud ? 22.0 + mudSink * 28.0 : 0) + waterDepth * 44.0;
+  const wheelspinTractionRetention = isMud ? 0.56 : 0.84;
 
   const substeps = Math.max(4, Math.ceil(dt * 240));
   const subDt = dt / substeps;
@@ -331,7 +349,7 @@ export function stepVehiclePhysics(v, inputs, dt) {
       const maxTractionForce = vehicleMass * 9.81 * drivenWeightShare * tireGrip;
       if (Math.abs(fDrive) > maxTractionForce && !v.handbrake && v.brake < 0.2) {
         wheelspinFlag = true;
-        fDrive = Math.sign(fDrive) * maxTractionForce * 0.84;
+        fDrive = Math.sign(fDrive) * maxTractionForce * wheelspinTractionRetention;
       }
     }
 
@@ -401,22 +419,52 @@ export function stepVehiclePhysics(v, inputs, dt) {
       : 0;
   v.clutchTemp = Math.max(0, Math.min(1, v.clutchTemp + (clutchHeatRate / substeps) * dt - 0.09 * dt));
 
+  // MudRunner deep-mud sinking, gentle 4WD crawl recovery, and 1st <-> R rocking compaction
+  if (isMud) {
+    if (wheelspinFlag) {
+      // Spinning tires aggressively digs deeper ruts (worse in 2WD)
+      const digRate = is4WD ? 0.24 : 0.42;
+      v.mudSink = Math.min(1.0, (v.mudSink || 0) + digRate * dt);
+    } else if (Math.abs(v.speed) > 0.35) {
+      // Smooth non-spinning traction gradually climbs onto firmer ruts
+      const climbRate = is4WD ? 0.32 : 0.16;
+      v.mudSink = Math.max(0.08, (v.mudSink || 0) - climbRate * dt);
+    } else {
+      // Standing in deep mud gently settles to shallow rut baseline
+      v.mudSink = Math.max(v.mudSink || 0, Math.min(0.18, (v.mudSink || 0) + 0.08 * dt));
+    }
+
+    // Rocking technique: reversing direction while bogged compacts rut walls to reduce sink
+    const moveDir = v.speed > 0.18 ? 1 : v.speed < -0.18 ? -1 : 0;
+    if (moveDir !== 0) {
+      if (v.lastMudMoveDir && v.lastMudMoveDir !== moveDir && (v.mudSink || 0) > 0.22) {
+        v.mudSink = Math.max(0.1, v.mudSink - 0.19);
+        events.mudRockProgress = true;
+      }
+      v.lastMudMoveDir = moveDir;
+    }
+  } else {
+    v.mudSink = Math.max(0, (v.mudSink || 0) - 0.85 * dt);
+    if (v.mudSink < 0.05) v.lastMudMoveDir = 0;
+  }
+
   // 5. Ackermann Bicycle Steering (Unconstrained 360 deg!)
   const speedRatio = Math.min(1, Math.abs(v.speed) / 26);
   const maxAngleAtSpeed = maxSteerAngle * (1 - 0.58 * speedRatio);
   const targetSteerAngle = v.steer * maxAngleAtSpeed;
   v.steerAngle += (targetSteerAngle - v.steerAngle) * Math.min(1, dt * 11);
 
-  const yawRate = (v.speed / wheelbase) * Math.tan(v.steerAngle) * (isRain ? 0.86 : 1.0);
+  const mudSteerDrag = isMud ? Math.max(0.55, 1.0 - (v.mudSink || 0) * 0.42) : 1.0;
+  const yawRate = (v.speed / wheelbase) * Math.tan(v.steerAngle) * (isRain ? 0.86 : 1.0) * mudSteerDrag;
   v.heading += yawRate * dt;
 
-  if (isRain && Math.abs(v.speed) > 6) {
+  if ((isRain || isMud) && Math.abs(v.speed) > (isMud ? 1.5 : 6)) {
     v.lateralVel += -Math.sin(v.steerAngle) * Math.abs(v.speed) * 0.14 * dt;
     if (wheelspinFlag) {
-      v.lateralVel += (Math.sin(v.odometer * 3.1) * 0.4 + v.steer * 0.7) * dt;
+      v.lateralVel += (Math.sin(v.odometer * 3.1) * (isMud ? 0.75 : 0.4) + v.steer * 0.7) * dt;
     }
   }
-  v.lateralVel *= Math.exp(-(isRain ? 2.6 : 9.0) * dt);
+  v.lateralVel *= Math.exp(-(isRain || isMud ? 2.6 : 9.0) * dt);
 
   const dx = (-Math.sin(v.heading) * v.speed + Math.cos(v.heading) * v.lateralVel) * dt;
   const dz = (-Math.cos(v.heading) * v.speed - Math.sin(v.heading) * v.lateralVel) * dt;
@@ -424,14 +472,15 @@ export function stepVehiclePhysics(v, inputs, dt) {
   v.z += dz;
   v.odometer += Math.hypot(dx, dz);
 
-  // 6. Dynamic Suspension Squat/Dive & Cornering Body Roll
+  // 6. Dynamic Suspension Squat/Dive & Cornering/Mud-Rut Body Roll
   const avgAccel = accumAccel / substeps;
   const targetSquat =
     Math.max(-0.055, Math.min(0.055, avgAccel * 0.0055)) +
     v.biteLoad * (v.gear === -1 ? -0.022 : 0.028);
   v.suspensionSquat += (targetSquat - v.suspensionSquat) * Math.min(1, dt * 10);
 
-  const targetRoll = Math.max(-0.08, Math.min(0.08, -yawRate * Math.abs(v.speed) * 0.0045));
+  const mudRutRoll = (v.mudSink || 0) * Math.sin(v.odometer * 1.15 + 0.6) * 0.072;
+  const targetRoll = Math.max(-0.11, Math.min(0.11, -yawRate * Math.abs(v.speed) * 0.0045 + mudRutRoll));
   v.roll += (targetRoll - v.roll) * Math.min(1, dt * 9);
 
   return events;
@@ -468,6 +517,8 @@ export function createInitialVehicleState() {
     surface: 'asphalt',
     waterDepth: 0,
     waterIntakeLevel: 0,
+    mudSink: 0,
+    lastMudMoveDir: 0,
     wheelspin: false,
     engineBraking: 0,
     lugShudder: 0,

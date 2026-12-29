@@ -83,6 +83,24 @@ export function createRoadSign(type) {
     ctx.font = 'bold 26px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('S字徐行', 128, 214);
+  } else if (type === 'MUD' || type === 'FLOOD') {
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.moveTo(128, 12);
+    ctx.lineTo(244, 128);
+    ctx.lineTo(128, 244);
+    ctx.lineTo(12, 128);
+    ctx.closePath();
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#111827';
+    ctx.stroke();
+    ctx.fillStyle = '#111827';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(type === 'MUD' ? '泥濘注意' : '冠水注意', 128, 118);
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText(type === 'MUD' ? '4WD・低速' : '青側浅瀬', 128, 158);
   } else {
     // Highway destination green board (シンヨコハマ / 卒業検定)
     w = 1.65;
@@ -106,7 +124,7 @@ export function createRoadSign(type) {
   tex.colorSpace = THREE.SRGBColorSpace;
   const board = new THREE.Mesh(
     new THREE.PlaneGeometry(w, h),
-    new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.45, side: THREE.DoubleSide })
+    new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.35, metalness: 0.15, side: THREE.DoubleSide })
   );
   board.position.set(0, 2.35, 0.06);
   group.add(board);
@@ -114,37 +132,50 @@ export function createRoadSign(type) {
 }
 
 /**
- * Multi-layered distant Japanese mountain range silhouettes for atmospheric depth.
+ * Multi-layered distant Japanese mountain range silhouettes with organic ridge contours.
  */
 export function buildMountainBackdrop(stageLength) {
   const group = new THREE.Group();
-  const matFar = new THREE.MeshStandardMaterial({ color: '#3b4a5e', roughness: 0.96, flatShading: true });
-  const matMid = new THREE.MeshStandardMaterial({ color: '#2f3e3b', roughness: 0.95, flatShading: true });
+  const matFar = new THREE.MeshStandardMaterial({ color: '#394c63', roughness: 0.94, metalness: 0.02 });
+  const matMid = new THREE.MeshStandardMaterial({ color: '#2b3e36', roughness: 0.92, metalness: 0.02 });
+
+  const makeRidgePeak = (radius, height, seed) => {
+    const geo = new THREE.ConeGeometry(radius, height, 14, 5);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const hNorm = (y + height * 0.5) / height;
+      const ridge = 1 + Math.sin(Math.atan2(z, x) * 3 + seed) * 0.22 * (1 - hNorm * 0.65);
+      const jitter = Math.cos(x * 0.12 + z * 0.14 + seed) * radius * 0.06 * (1 - hNorm);
+      pos.setXYZ(i, x * ridge + jitter, y, z * ridge - jitter * 0.6);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
 
   const count = 28;
   for (let i = 0; i < count; i++) {
     const z = 40 - (i / (count - 1)) * (stageLength + 160);
     for (const side of [-1, 1]) {
-      const distX = 72 + ((i * 19) % 45);
-      const radius = 26 + ((i * 13) % 28);
-      const height = 24 + ((i * 23) % 34);
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(radius, height, 6),
-        i % 2 === 0 ? matFar : matMid
-      );
-      cone.position.set(side * distX, height * 0.42 - 1, z);
-      cone.rotation.y = i * 0.9;
-      group.add(cone);
+      const distX = 76 + ((i * 19) % 48);
+      const radius = 32 + ((i * 13) % 30);
+      const height = 26 + ((i * 23) % 38);
+      const peak = new THREE.Mesh(makeRidgePeak(radius, height, i * 1.7 + side), i % 2 === 0 ? matFar : matMid);
+      peak.position.set(side * distX, height * 0.42 - 2, z);
+      peak.rotation.y = i * 0.9;
+      group.add(peak);
     }
   }
 
-  // Horizon peak ahead of the goal
-  const aheadPeak = new THREE.Mesh(new THREE.ConeGeometry(85, 62, 7), matFar);
-  aheadPeak.position.set(-18, 28, -stageLength - 135);
+  // Horizon peaks ahead of the goal
+  const aheadPeak = new THREE.Mesh(makeRidgePeak(92, 68, 4.2), matFar);
+  aheadPeak.position.set(-18, 28, -stageLength - 140);
   group.add(aheadPeak);
 
-  const aheadPeak2 = new THREE.Mesh(new THREE.ConeGeometry(70, 48, 7), matMid);
-  aheadPeak2.position.set(55, 21, -stageLength - 115);
+  const aheadPeak2 = new THREE.Mesh(makeRidgePeak(76, 52, 8.5), matMid);
+  aheadPeak2.position.set(55, 21, -stageLength - 118);
   group.add(aheadPeak2);
 
   return group;
@@ -155,9 +186,14 @@ export function buildMountainBackdrop(stageLength) {
  */
 export function buildGuardrailStrip(zStart, zEnd, step, offsetX, getCenterX, getY) {
   const group = new THREE.Group();
-  const beamMat = new THREE.MeshStandardMaterial({ color: '#b8c0c8', roughness: 0.55, metalness: 0.45 });
-  const postMat = new THREE.MeshStandardMaterial({ color: '#707982', roughness: 0.7, metalness: 0.4 });
-  const reflMat = new THREE.MeshBasicMaterial({ color: '#f59e0b' });
+  const beamMat = new THREE.MeshStandardMaterial({ color: '#c4ccd4', roughness: 0.38, metalness: 0.68, envMapIntensity: 1.4 });
+  const postMat = new THREE.MeshStandardMaterial({ color: '#6b7480', roughness: 0.55, metalness: 0.55 });
+  const reflMat = new THREE.MeshStandardMaterial({
+    color: '#fbbf24',
+    emissive: '#f59e0b',
+    emissiveIntensity: 1.35,
+    roughness: 0.2,
+  });
 
   const len = Math.abs(zEnd - zStart);
   for (let d = 0; d < len; d += step) {
@@ -179,9 +215,9 @@ export function buildGuardrailStrip(zStart, zEnd, step, offsetX, getCenterX, get
     post.position.set(x0, y0 + 0.39, z0);
     group.add(post);
 
-    // Reflector on every 2nd post
+    // Reflector on every 2nd post (catches bloom!)
     if (Math.round(d / step) % 2 === 0) {
-      const refl = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.08), reflMat);
+      const refl = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.085, 0.085), reflMat);
       refl.position.set(x0, y0 + 0.82, z0);
       group.add(refl);
     }
@@ -198,22 +234,28 @@ export function buildGuardrailStrip(zStart, zEnd, step, offsetX, getCenterX, get
 }
 
 /**
- * InstancedMesh Japanese cedar/cypress trees & roadside bushes (2 draw calls for 280+ trees!).
+ * Multi-tier InstancedMesh Japanese cedar/cypress forest (4 draw calls for 240+ lush layered trees).
  */
 export function buildInstancedFoliage(stageLength, getCenterX, getY, density = 1.0) {
   const group = new THREE.Group();
   const count = Math.round(180 * density);
 
-  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 2.4, 6);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#4a3728', roughness: 0.92 });
-  const crownGeo = new THREE.ConeGeometry(1.85, 5.2, 6);
-  const crownMat = new THREE.MeshStandardMaterial({ color: '#2d4c2b', roughness: 0.88, flatShading: true });
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.34, 2.8, 7);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#473324', roughness: 0.94 });
+
+  const tier1Geo = new THREE.ConeGeometry(2.25, 3.0, 9);
+  const tier2Geo = new THREE.ConeGeometry(1.75, 2.9, 9);
+  const tier3Geo = new THREE.ConeGeometry(1.15, 2.7, 9);
+  const crownMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86, metalness: 0.02 });
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
-  const crowns = new THREE.InstancedMesh(crownGeo, crownMat, count);
-  trunks.castShadow = true;
-  crowns.castShadow = true;
-  crowns.receiveShadow = true;
+  const tier1 = new THREE.InstancedMesh(tier1Geo, crownMat, count);
+  const tier2 = new THREE.InstancedMesh(tier2Geo, crownMat, count);
+  const tier3 = new THREE.InstancedMesh(tier3Geo, crownMat, count);
+  for (const m of [trunks, tier1, tier2, tier3]) {
+    m.castShadow = true;
+    m.receiveShadow = true;
+  }
 
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
@@ -225,30 +267,48 @@ export function buildInstancedFoliage(stageLength, getCenterX, getY, density = 1
     const side = i % 2 === 0 ? 1 : -1;
     const offset = 10.5 + ((i * 17.7) % 34);
     const x = cx + side * offset;
-    const y = getY(z) - 0.1;
-    const scale = 0.72 + ((i * 11.3) % 10) * 0.085;
+    const y = getY(z) - 0.15;
+    const scale = 0.78 + ((i * 11.3) % 10) * 0.095;
+    const lean = ((i % 7) - 3) * 0.02;
 
-    dummy.position.set(x, y + 1.2 * scale, z);
+    dummy.position.set(x, y + 1.35 * scale, z);
     dummy.scale.set(scale, scale, scale);
-    dummy.rotation.set(0, i * 1.1, 0);
+    dummy.rotation.set(lean, i * 1.1, lean * 0.7);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(x, y + 4.0 * scale, z);
-    dummy.scale.set(scale, scale * (0.95 + (i % 3) * 0.12), scale);
+    const hMul = 0.94 + (i % 3) * 0.1;
+    dummy.position.set(x, y + 3.0 * scale, z);
+    dummy.scale.set(scale, scale * hMul, scale);
     dummy.updateMatrix();
-    crowns.setMatrixAt(i, dummy.matrix);
+    tier1.setMatrixAt(i, dummy.matrix);
 
-    // Subtle autumn/mossy color variation
-    const hueShift = (i % 5) * 0.025;
-    color.setHSL(0.28 - hueShift, 0.32, 0.20 + (i % 4) * 0.025);
-    crowns.setColorAt(i, color);
+    dummy.position.set(x, y + 4.7 * scale * hMul, z);
+    dummy.rotation.y = i * 1.1 + 0.5;
+    dummy.updateMatrix();
+    tier2.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(x, y + 6.3 * scale * hMul, z);
+    dummy.rotation.y = i * 1.1 + 1.1;
+    dummy.updateMatrix();
+    tier3.setMatrixAt(i, dummy.matrix);
+
+    // Rich Japanese mountain cedar / moss / autumn pine variation
+    const hueShift = (i % 5) * 0.018;
+    const baseL = 0.16 + (i % 4) * 0.022;
+    color.setHSL(0.31 - hueShift, 0.36, baseL);
+    tier1.setColorAt(i, color);
+    color.setHSL(0.30 - hueShift, 0.38, baseL + 0.03);
+    tier2.setColorAt(i, color);
+    color.setHSL(0.28 - hueShift, 0.40, baseL + 0.06);
+    tier3.setColorAt(i, color);
   }
 
-  trunks.instanceMatrix.needsUpdate = true;
-  crowns.instanceMatrix.needsUpdate = true;
-  if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
-  group.add(trunks, crowns);
+  for (const m of [trunks, tier1, tier2, tier3]) {
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  }
+  group.add(trunks, tier1, tier2, tier3);
   return group;
 }
 
