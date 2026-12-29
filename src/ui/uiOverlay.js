@@ -159,6 +159,13 @@ export class GameUiOverlay {
     document.getElementById('btn-dismount')?.addEventListener('click', () => this.cb.onDismountOrBoard());
     document.getElementById('btn-fps-board')?.addEventListener('click', () => this.cb.onDismountOrBoard());
     document.getElementById('btn-fps-inv')?.addEventListener('click', () => this.cb.onToggleInventory());
+    document.getElementById('btn-route-merchant')?.addEventListener('click', () => this.cb.onOpenMerchant());
+    document.getElementById('btn-route-inv')?.addEventListener('click', () => this.cb.onToggleInventory(true));
+    document.getElementById('btn-close-merchant')?.addEventListener('click', () => this.cb.onCloseMerchant());
+    document.getElementById('btn-merchant-to-inv')?.addEventListener('click', () => {
+      this.cb.onCloseMerchant();
+      this.cb.onToggleInventory(true);
+    });
     document.getElementById('btn-restart')?.addEventListener('click', () => this.cb.onRestart());
 
     const bindTap = (el, fn) => {
@@ -390,8 +397,8 @@ export class GameUiOverlay {
     arrowEl.style.transform = `rotate(${((relAngleRad * 180) / Math.PI).toFixed(1)}deg)`;
   }
 
-  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false) {
-    const modalBusy = inventoryOpen || encounterActive || storyActive;
+  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false, merchantActive = false) {
+    const modalBusy = inventoryOpen || encounterActive || storyActive || merchantActive;
     this.titleEl.classList.toggle('hidden', screen !== 'title');
     this.hudTopEl.classList.toggle('hidden', screen !== 'playing');
     this.dialogueEl.classList.toggle('hidden', screen !== 'playing' || phase === 'route_select' || modalBusy);
@@ -402,10 +409,72 @@ export class GameUiOverlay {
     this.tutorialBtnsEl.classList.toggle('hidden', phase !== 'tutorial');
     this.fpsHudEl.classList.toggle('hidden', screen !== 'playing' || phase !== 'onfoot' || modalBusy);
     this.invModalEl.classList.toggle('hidden', screen !== 'playing' || !inventoryOpen);
-    this.routeModalEl.classList.toggle('hidden', screen !== 'playing' || phase !== 'route_select' || storyActive);
+    this.routeModalEl.classList.toggle(
+      'hidden',
+      screen !== 'playing' || phase !== 'route_select' || storyActive || merchantActive || inventoryOpen
+    );
     this.encounterModalEl.classList.toggle('hidden', screen !== 'playing' || !encounterActive);
     document.getElementById('story-modal')?.classList.toggle('hidden', screen !== 'playing' || !storyActive);
+    document.getElementById('merchant-modal')?.classList.toggle('hidden', screen !== 'playing' || !merchantActive);
     this.endModalEl.classList.toggle('hidden', screen !== 'gameover' && screen !== 'victory');
+  }
+
+  renderMerchant(junk, inv, vehicle, onBuy, onSell) {
+    const balEl = document.getElementById('merchant-balance');
+    const buyEl = document.getElementById('merchant-buy-list');
+    const sellEl = document.getElementById('merchant-sell-list');
+    if (!balEl || !buyEl || !sellEl) return;
+
+    balEl.textContent = `所持 🔩 鉄クズ: ${junk}（燃料 ${Math.round(vehicle.fuel)}% / 耐久 ${Math.round(vehicle.hull)}/${vehicle.maxHull}）`;
+
+    const buyCatalog = [
+      { id: 'svc_fuel', icon: '⛽', name: '燃料たっぷり給油 (+45%)', price: 25 },
+      { id: 'svc_repair', icon: '🔧', name: '車体フル点検修理 (+45)', price: 25 },
+      { id: 'item_ammo', icon: '🔫', name: '弾薬ボックス (+18発)', price: 20 },
+      { id: 'item_medkit', icon: '➕', name: '救急キット (荷台へ)', price: 25 },
+      { id: 'item_scrap', icon: '🛡️', name: '装甲スクラップ (改造素材)', price: 40 },
+      { id: 'item_engine_part', icon: '⚙️', name: 'エンジン部品 (改造素材)', price: 45 },
+      { id: 'item_rifle_mod', icon: '🎯', name: '強化バレル (銃威力+40%)', price: 70 },
+    ];
+    buyEl.innerHTML = '';
+    for (const offer of buyCatalog) {
+      const canBuy = junk >= offer.price;
+      const row = document.createElement('div');
+      row.className = 'upgrade-row';
+      row.innerHTML = `
+        <div style="font-size:12px; font-weight:700; color:#f1f5f9;">${offer.icon} ${offer.name}</div>
+        <button class="mini-btn ${canBuy ? 'accent' : ''}" ${canBuy ? '' : 'disabled'}>🔩 ${offer.price}</button>
+      `;
+      row.querySelector('button')?.addEventListener('click', () => onBuy(offer));
+      buyEl.appendChild(row);
+    }
+
+    const sellPrices = {
+      fuel: 20,
+      ammo: 15,
+      repair: 25,
+      medkit: 20,
+      scrap: 30,
+      engine_part: 35,
+      rifle_mod: 50,
+    };
+    sellEl.innerHTML = '';
+    if (!inv.items.length) {
+      sellEl.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:8px;">荷台に売却できる物資がありません。</div>';
+    } else {
+      for (const it of inv.items) {
+        const tpl = ITEM_CATALOG[it.kind];
+        const val = sellPrices[it.kind] ?? 15;
+        const row = document.createElement('div');
+        row.className = 'upgrade-row';
+        row.innerHTML = `
+          <div style="font-size:12px; font-weight:700; color:#e2e8f0;">${tpl.icon} ${tpl.name}</div>
+          <button class="mini-btn">売る (+🔩${val})</button>
+        `;
+        row.querySelector('button')?.addEventListener('click', () => onSell(it.id, val));
+        sellEl.appendChild(row);
+      }
+    }
   }
 
   renderStoryEvent(event, bond, bondRankLabel, onChoose, onNext) {
@@ -499,31 +568,23 @@ export class GameUiOverlay {
     }
   }
 
-  showEndScreen(victory, score, day, stats = {}) {
+  showEndScreen(victory, _score, day, stats = {}) {
     const km = ((stats.odometer ?? 0) / 1000).toFixed(2);
     const stalls = stats.stalls ?? 0;
     const bondText = stats.bondLabel ? `${stats.bondLabel} (${stats.bond ?? 0})` : `${stats.bond ?? 0}`;
-    const rank =
-      victory && score >= 1800 && stalls <= 2
-        ? 'S（伝説の軽トラ職人）'
-        : victory && score >= 1200
-          ? 'A（熟練MTドライバー）'
-          : victory
-            ? 'B（シンヨコハマ到達）'
-            : 'C（旅の途中）';
 
     if (victory) {
       this.endTitleEl.textContent = '希望の港町・シンヨコハマ到達！';
-      this.endDescEl.textContent = `ハルカ「やったね！ボロボロの軽トラでここまで走り抜いたよ！」\n\n評価ランク: ${rank}\nハルカとの絆: ${bondText}\n到達日数: ${day}日 / スコア: ${score}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
+      this.endDescEl.textContent = `ハルカ「やったね！ボロボロの軽トラでここまで走り抜いたよ！」\n\nハルカとの絆: ${bondText}\n到達日数: ${day}日\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
     } else {
       this.endTitleEl.textContent = '旅の途中で力尽きた…';
-      this.endDescEl.textContent = `ハルカ「大丈夫、またここからやり直そう！」\n\nハルカとの絆: ${bondText}\n到達日数: Day ${day} / スコア: ${score}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
+      this.endDescEl.textContent = `ハルカ「大丈夫、またここからやり直そう！」\n\nハルカとの絆: ${bondText}\n到達日数: Day ${day}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
     }
   }
 
   updateHud(params) {
     const {
-      phase, day, maxDays, distance, stageLength, weather, score,
+      phase, day, maxDays, distance, stageLength, weather, junk,
       vehicle: v, combat, scavengeAvailable, nearTruck,
       enemiesRemaining, cratesRemaining, canDismount, clutchReady, tutorialStep,
     } = params;
@@ -540,7 +601,7 @@ export class GameUiOverlay {
     };
     this.hudWeatherEl.textContent = weatherMap[weather] ?? '☀ 晴天';
     this.hudWeatherEl.classList.toggle('weather-warn', weather === 'toxic_fog' || weather === 'rain');
-    this.hudScoreEl.textContent = `SCORE ${score}`;
+    this.hudScoreEl.textContent = `🔩 鉄クズ ${junk ?? 0}`;
 
     this.toxicVignetteEl.style.opacity = phase === 'driving' && weather === 'toxic_fog' ? '0.82' : '0';
 
@@ -665,7 +726,7 @@ export class GameUiOverlay {
       this.revMatchBannerEl.classList.add(v.revMatchQuality);
       this.revMatchBannerEl.textContent =
         v.revMatchQuality === 'perfect'
-          ? '✨ 回転合わせ成功！+35pt（ブリッピング）'
+          ? '✨ 回転合わせ成功！（クラッチ冷却）'
           : v.revMatchQuality === 'overrev'
             ? '⚠ 過回転（オーバーレブ）！エンジン負荷!'
             : '⚡ シフトショック（クラッチ中に軽く吹かすと滑らか）';

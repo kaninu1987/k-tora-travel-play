@@ -1033,7 +1033,7 @@
         <span id="hud-day" class="hud-pill accent">教習所コース</span>
         <span id="hud-dist" class="hud-pill">卒業ゲートまで 408m</span>
         <span id="hud-weather" class="hud-pill">☀ 晴天</span>
-        <span id="hud-score" class="hud-pill">SCORE 0</span>
+        <span id="hud-score" class="hud-pill" style="border-color:#f59e0b; color:#fde68a;">🔩 鉄クズ 30</span>
         <span id="hud-bond" class="hud-pill" style="border-color:#f472b6; color:#fbcfe8;">♥ 絆 0</span>
         <span id="hud-pad-badge" class="hud-pill hidden" style="border-color:#22c55e; color:#bbf7d0;">🎮 PAD</span>
       </div>
@@ -1205,6 +1205,10 @@
       <div class="modal-card">
         <div class="modal-head">
           <div id="route-modal-title" class="modal-title">次のルートを選択</div>
+          <div style="display:flex; gap:8px;">
+            <button id="btn-route-merchant" class="mini-btn accent">🚚 行商人と取引</button>
+            <button id="btn-route-inv" class="mini-btn">🎒 荷台・改造</button>
+          </div>
         </div>
         <div id="route-cards"></div>
       </div>
@@ -1266,6 +1270,32 @@
         </div>
         <div id="story-choices" style="display:flex; flex-direction:column; gap:8px;"></div>
         <button id="btn-story-next" class="primary-btn hidden" style="margin-top:12px;">次の目的地へ向かう →</button>
+      </div>
+    </div>
+
+    <!-- Wandering Merchant Trade Modal -->
+    <div id="merchant-modal" class="modal-backdrop hidden">
+      <div class="modal-card" style="max-width:640px;">
+        <div class="modal-head">
+          <div>
+            <div class="modal-title">🚚 流浪の行商人・移動整備トラック</div>
+            <div id="merchant-balance" style="font-size:12.5px; font-weight:800; color:#fde68a; margin-top:2px;">所持 🔩 鉄クズ: 30</div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button id="btn-merchant-to-inv" class="mini-btn">🔧 軽トラ改造を開く</button>
+            <button id="btn-close-merchant" class="mini-btn accent">取引終了</button>
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:10px;">
+          <div>
+            <div style="font-size:12px; font-weight:800; color:#7dd3fc; margin-bottom:8px;">🛒 購入・整備サービス</div>
+            <div id="merchant-buy-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+          </div>
+          <div>
+            <div style="font-size:12px; font-weight:800; color:#fde68a; margin-bottom:8px;">💰 荷台の回収物を売却</div>
+            <div id="merchant-sell-list" style="display:flex; flex-direction:column; gap:6px; max-height:290px; overflow-y:auto;"></div>
+          </div>
+        </div>
       </div>
     </div>
 

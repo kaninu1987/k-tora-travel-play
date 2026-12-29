@@ -1,6 +1,7 @@
 let encounterSeq = 0;
 
 export function createRoadEncounter(kind, day) {
+  if (kind === 'wandering_merchant') return createMerchantEncounter(day);
   encounterSeq++;
   const id = `enc_${day}_${encounterSeq}`;
 
@@ -160,7 +161,7 @@ export function createRoadEncounter(kind, day) {
       {
         id: 'ram',
         label: '💨 隙を見てクラクションで威嚇・通過',
-        hint: '軽微な接触リスクあり・スコア+70',
+        hint: '軽微な接触リスクあり・鉄クズ +20 拾得',
         style: 'danger',
       },
       {
@@ -173,8 +174,44 @@ export function createRoadEncounter(kind, day) {
   };
 }
 
+export function createMerchantEncounter(day) {
+  encounterSeq++;
+  return {
+    id: `enc_merch_${day}_${encounterSeq}`,
+    kind: 'wandering_merchant',
+    badge: '🚚 流浪の行商人・移動整備トラック',
+    title: '荷台にパーツを満載した行商人がランプを灯している',
+    description:
+      '「よう！軽トラ乗りか、いい目をしてるな。余った物資や部品を鉄クズで買い取るぜ。燃料・修理・強化パーツも揃ってるから、荷台を見せてみな！」',
+    harukaLine:
+      'わっ、移動整備の行商人さんだ！拾ったものを売って、改造パーツやガソリンを買えるよ！',
+    harukaMood: 'happy',
+    options: [
+      {
+        id: 'fight',
+        label: '🚚 荷台を見せて売買＆整備する（商人ショップを開く）',
+        hint: '回収アイテムの売却・燃料/修理/改造パーツ購入・そのまま軽トラ改造が可能',
+        style: 'primary',
+      },
+      {
+        id: 'ram',
+        label: '🔧 おまかせ給油＆クイック整備を頼む（鉄クズ 35）',
+        hint: '鉄クズ 35 を支払い、燃料 +40% & 車体耐久 +35 回復',
+        style: 'neutral',
+      },
+      {
+        id: 'detour',
+        label: '👋 また今度と手を振って出発する',
+        hint: '消費なし・そのまま走行継続',
+        style: 'neutral',
+      },
+    ],
+  };
+}
+
 export function pickRandomEncounterKind(day, usedKinds) {
   const all = [
+    'wandering_merchant',
     'boar_herd',
     'raider_roadblock',
     'mutant_scavengers',
