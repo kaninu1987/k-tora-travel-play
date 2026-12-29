@@ -461,6 +461,10 @@ export function buildTruckRig(templates) {
 
   const harukaHead = harukaClone.getObjectByName('HeadPivot') ?? null;
 
+  const cargoBedGroup = new THREE.Group();
+  cargoBedGroup.name = 'CargoBed3D';
+  root.add(cargoBedGroup);
+
   return {
     root,
     steeringWheel,
@@ -469,6 +473,7 @@ export function buildTruckRig(templates) {
     wiperL,
     wiperR,
     snorkelAssembly,
+    cargoBedGroup,
     wheels,
     harukaRoot,
     harukaHead,

@@ -225,6 +225,58 @@ export class GameUiOverlay {
       steerPad.addEventListener('pointercancel', releaseSteer);
     }
 
+    // Mobile FPS Left-Thumb Virtual Movement Joystick (WASD equivalent)
+    const fpsPad = document.getElementById('fps-move-pad');
+    const fpsKnob = document.getElementById('fps-move-knob');
+    if (fpsPad) {
+      let movePointerId = null;
+      const updateMove = (e) => {
+        const rect = fpsPad.getBoundingClientRect();
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        const maxR = rect.width * 0.36;
+        let dx = e.clientX - cx;
+        let dy = e.clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR) {
+          dx = (dx / dist) * maxR;
+          dy = (dy / dist) * maxR;
+        }
+        const normX = dx / maxR; // +1 right, -1 left
+        const normY = -dy / maxR; // +1 forward (up), -1 backward (down)
+        this.cb.onTouchMove?.(normX, normY);
+        if (fpsKnob) {
+          fpsKnob.style.left = `${50 + (dx / rect.width) * 100}%`;
+          fpsKnob.style.top = `${50 + (dy / rect.height) * 100}%`;
+        }
+      };
+      fpsPad.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        movePointerId = e.pointerId;
+        fpsPad.setPointerCapture?.(e.pointerId);
+        updateMove(e);
+      });
+      fpsPad.addEventListener('pointermove', (e) => {
+        if (movePointerId !== e.pointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        updateMove(e);
+      });
+      const releaseMove = (e) => {
+        if (movePointerId !== e.pointerId) return;
+        e.stopPropagation();
+        movePointerId = null;
+        this.cb.onTouchMove?.(0, 0);
+        if (fpsKnob) {
+          fpsKnob.style.left = '50%';
+          fpsKnob.style.top = '50%';
+        }
+      };
+      fpsPad.addEventListener('pointerup', releaseMove);
+      fpsPad.addEventListener('pointercancel', releaseMove);
+    }
+
     // Steering hold buttons (desktop fallback)
     const bindHold = (id, ctrl) => {
       const el = document.getElementById(id);
@@ -878,6 +930,7 @@ export class GameUiOverlay {
               this.selectedItemId = null;
             } else if (sel && inv.moveItem(sel.id, x, y, this.previewRotation)) {
               this.selectedItemId = null;
+              this.cb.onInventoryChanged?.();
             } else if (owner) {
               this.selectedItemId = owner.id;
               this.previewRotation = owner.rotation;
@@ -926,21 +979,26 @@ export class GameUiOverlay {
       `;
       document.getElementById('btn-inv-rotate')?.addEventListener('click', () => {
         this.previewRotation = (this.previewRotation + 1) % 4;
-        if (sel.x !== null && sel.y !== null) inv.moveItem(sel.id, sel.x, sel.y, this.previewRotation);
+        if (sel.x !== null && sel.y !== null) {
+          inv.moveItem(sel.id, sel.x, sel.y, this.previewRotation);
+          this.cb.onInventoryChanged?.();
+        }
         this.renderInventory(inv, vehicle, combat);
       });
       document.getElementById('btn-inv-use')?.addEventListener('click', () => {
         this.cb.onUseItem(sel.id);
         this.selectedItemId = null;
+        this.cb.onInventoryChanged?.();
         this.renderInventory(inv, vehicle, combat);
       });
       document.getElementById('btn-inv-drop')?.addEventListener('click', () => {
         inv.removeItem(sel.id);
         this.selectedItemId = null;
+        this.cb.onInventoryChanged?.();
         this.renderInventory(inv, vehicle, combat);
       });
     } else {
-      infoEl.innerHTML = `<div style="font-size:12px; color:#cbd5e1; line-height:1.5;">荷物をクリック選択 → 荷台マスへ配置・整理できます。<br>燃料: ${Math.round(vehicle.fuel)}% / 車体耐久: ${Math.round(vehicle.hull)}/${vehicle.maxHull} / 体力: ${Math.round(combat.hp)}/${combat.maxHp}</div>`;
+      infoEl.innerHTML = `<div style="font-size:12px; color:#cbd5e1; line-height:1.5;">荷物をクリック選択 → 荷台マスへ配置・整理できます（3D荷台にリアルタイム反映）。<br>燃料: ${Math.round(vehicle.fuel)}% / 車体耐久: ${Math.round(vehicle.hull)}/${vehicle.maxHull} / 体力: ${Math.round(combat.hp)}/${combat.maxHp}</div>`;
     }
 
     const upgradeDefs = [
@@ -965,6 +1023,7 @@ export class GameUiOverlay {
       `;
       row.querySelector('button')?.addEventListener('click', () => {
         this.cb.onUpgradeTruck(u.key);
+        this.cb.onInventoryChanged?.();
         this.renderInventory(inv, vehicle, combat);
       });
       upgEl.appendChild(row);

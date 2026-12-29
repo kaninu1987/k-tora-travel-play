@@ -17,6 +17,7 @@ import {
   stepVehiclePhysics,
 } from './physics/drivetrain.js';
 import { GameUiOverlay } from './ui/uiOverlay.js';
+import { syncCargoBed3D } from './world/cargoBed3D.js';
 import {
   CinematicGradeShader,
   createProceduralEnvironment,
@@ -232,6 +233,7 @@ class KtoraTravelGame {
     this.virtualInputs = {};
     this.analogPedals = { clutch: null, brake: null, gas: null };
     this.analogSteer = null;
+    this.touchMove = { x: 0, y: 0 };
     this.prevGamepadShiftUp = false;
     this.prevGamepadShiftDown = false;
     this.pointerDragging = false;
@@ -265,6 +267,7 @@ class KtoraTravelGame {
       onSkipTutorial: () => this.completeTutorialAndExit(),
       onRetryTutorial: () => this.retryTutorialCheckpoint(),
       onToggleInventory: (force) => this.toggleInventory(force),
+      onInventoryChanged: () => this.syncCargo3D(),
       onOpenMerchant: () => this.openMerchantModal(),
       onCloseMerchant: () => this.closeMerchantModal(),
       onDismountOrBoard: () => this.dismountOrBoard(),
@@ -286,6 +289,10 @@ class KtoraTravelGame {
         this.audio.unlockAndStartBgm();
         this.analogSteer = value;
       },
+      onTouchMove: (x, y) => {
+        this.touchMove.x = x;
+        this.touchMove.y = y;
+      },
       onSelectGear: (gear) => {
         this.audio.unlockAndStartBgm();
         this.selectGearDirect(gear);
@@ -304,6 +311,12 @@ class KtoraTravelGame {
 
     this.bindInputs();
     this.registerWindowHandle();
+  }
+
+  syncCargo3D() {
+    if (this.truckRig?.cargoBedGroup) {
+      syncCargoBed3D(this.truckRig.cargoBedGroup, this.inventory, this.inventoryOpen);
+    }
   }
 
   async toggleVrMode() {
@@ -338,6 +351,7 @@ class KtoraTravelGame {
 
     this.truckRig = buildTruckRig(this.templates);
     this.scene.add(this.truckRig.root);
+    this.syncCargo3D();
 
     this.weaponView = buildWeaponViewmodel();
     this.camera.add(this.weaponView.group);
@@ -567,6 +581,7 @@ class KtoraTravelGame {
     removeKey(SAVE_KEY);
 
     this.inventory.resetStarterLoadout();
+    this.syncCargo3D();
     this.day = 1;
     this.score = 0;
     this.bond = 0;
@@ -637,6 +652,7 @@ class KtoraTravelGame {
       this.truckRig.snorkelAssembly.visible = this.inventory.upgrades.snorkel > 0;
     }
     this.inventory.items = Array.isArray(s.items) ? s.items : [];
+    this.syncCargo3D();
     this.vehicle.maxHull = 100 + this.inventory.upgrades.armor * 25;
     this.vehicle.hull = Number.isFinite(s.hull) ? Math.min(this.vehicle.maxHull, s.hull) : this.vehicle.maxHull;
     this.combat.hp = Number.isFinite(s.hp) ? s.hp : 100;
@@ -1003,12 +1019,14 @@ class KtoraTravelGame {
           } else if (offer.id.startsWith('item_')) {
             this.inventory.addItemAutoFit(offer.id.replace('item_', ''));
           }
+          this.syncCargo3D();
           refresh();
         },
         (itemId, value) => {
           if (!this.inventory.removeItem(itemId)) return;
           this.junk += value;
           this.audio.play('loot', 1.15);
+          this.syncCargo3D();
           refresh();
         }
       );
@@ -1097,6 +1115,7 @@ class KtoraTravelGame {
         this.vehicle.fuel = Math.max(5, this.vehicle.fuel - 15);
         this.inventory.addItemAutoFit('engine_part');
         this.inventory.addItemAutoFit('scrap');
+        this.syncCargo3D();
         this.score += 110;
         this.audio.play('cheer');
         this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
@@ -1226,6 +1245,9 @@ class KtoraTravelGame {
   toggleInventory(force) {
     this.inventoryOpen = force ?? !this.inventoryOpen;
     this.audio.play('ui');
+    this.touchMove.x = 0;
+    this.touchMove.y = 0;
+    this.syncCargo3D();
     if (this.inventoryOpen) this.ui.renderInventory(this.inventory, this.vehicle, this.combat);
     this.ui.updateScreenVisibility(this.screen, this.phase, this.inventoryOpen);
   }
@@ -1252,6 +1274,7 @@ class KtoraTravelGame {
       this.inventory.removeItem(itemId);
       this.audio.play('loot');
     }
+    this.syncCargo3D();
   }
 
   upgradeTruck(type) {
@@ -1270,6 +1293,7 @@ class KtoraTravelGame {
       this.speakHaruka('荷台ラックを拡張したよ！もっとたくさん積めるね！', { mood: 'happy' });
     }
     this.score += 150;
+    this.syncCargo3D();
   }
 
   startReload() {
@@ -1329,6 +1353,7 @@ class KtoraTravelGame {
           best.mesh.visible = false;
           this.score += isHeadshot ? 170 : 120;
           this.inventory.addItemAutoFit(best.kind === 'sentry' ? 'engine_part' : 'ammo');
+          this.syncCargo3D();
           this.audio.play('loot');
           if (isHeadshot) {
             this.speakHaruka('ナイス・ヘッドショット！！一撃で仕留めたね！', {
@@ -1463,8 +1488,10 @@ class KtoraTravelGame {
     ) {
       this.audio.updateEngine(false, 0, 0, false, 0);
       this.animateHaruka(dt);
+      this.updateCargoCamera(dt);
       return;
     }
+    this.updateCargoCamera(dt);
 
     if (this.phase === 'tutorial' || this.phase === 'driving') {
       this.stepDriving(dt);
@@ -2003,8 +2030,9 @@ class KtoraTravelGame {
     const fwd =
       (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) +
-      gp.moveY;
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + gp.moveX;
+      gp.moveY +
+      this.touchMove.y;
+    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + gp.moveX + this.touchMove.x;
     const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.adsActive;
     const moveSpeed = this.adsActive ? 3.2 : sprinting ? 8.0 : 5.4;
     c.x += (-Math.sin(c.yaw) * fwd + Math.cos(c.yaw) * strafe) * moveSpeed * dt;
@@ -2079,6 +2107,7 @@ class KtoraTravelGame {
             this.inventory.addItemAutoFit(k);
             names.push(ITEM_CATALOG[k].shortName);
           }
+          this.syncCargo3D();
           this.speakHaruka(`物資を回収！（${names.join('・')}＋鉄クズ15）荷台 [I] や行商人で活用しよう！`, { mood: 'happy' });
         }
       }
@@ -2212,6 +2241,41 @@ class KtoraTravelGame {
     for (const w of r.wheels) {
       w.rotation.x -= (v.wheelspin ? v.speed + 9 : v.speed) * 0.055;
     }
+  }
+
+  /** Smoothly flies the camera over the real 3D cargo bed while the cargo UI is open. */
+  updateCargoCamera(dt) {
+    if (!this.truckRig || this.xr?.active) return;
+    const target = this.inventoryOpen && this.screen === 'playing' ? 1 : 0;
+    if (this.cargoCamLerp === undefined) this.cargoCamLerp = 0;
+    if (target === 0 && this.cargoCamLerp <= 0.001) {
+      this.cargoCamLerp = 0;
+      return;
+    }
+    this.cargoCamLerp += (target - this.cargoCamLerp) * Math.min(1, dt * 5);
+    if (target === 1 && this.cargoCamLerp > 0.995) this.cargoCamLerp = 1;
+    const k = this.cargoCamLerp;
+    const portrait = window.innerHeight > window.innerWidth;
+    const root = this.truckRig.root;
+    root.updateMatrixWorld();
+    // Bed sits in upper area (portrait) / left area (landscape) above the docked UI
+    const eyeLocal = portrait ? new THREE.Vector3(0, 3.5, 1.5) : new THREE.Vector3(-0.55, 2.7, 0.95);
+    const lookLocal = portrait ? new THREE.Vector3(0, 0.65, 0.95) : new THREE.Vector3(0.1, 0.65, 0.78);
+    const eye = eyeLocal.applyMatrix4(root.matrixWorld);
+    const look = lookLocal.applyMatrix4(root.matrixWorld);
+    if (!this.cargoCamFrom) this.cargoCamFrom = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
+    if (target === 1 && !this.cargoCamActive) {
+      this.cargoCamActive = true;
+      this.cargoCamFrom.pos.copy(this.camera.position);
+      this.cargoCamFrom.quat.copy(this.camera.quaternion);
+      this.cargoCamLerp = Math.max(this.cargoCamLerp, 0.02);
+    }
+    const m = new THREE.Matrix4().lookAt(eye, look, new THREE.Vector3(0, 0, -1));
+    const q = new THREE.Quaternion().setFromRotationMatrix(m);
+    const ease = k * k * (3 - 2 * k);
+    this.camera.position.lerpVectors(this.cargoCamFrom.pos, eye, ease);
+    this.camera.quaternion.slerpQuaternions(this.cargoCamFrom.quat, q, ease);
+    if (target === 0 && k < 0.01) this.cargoCamActive = false;
   }
 
   updateCabCamera() {
