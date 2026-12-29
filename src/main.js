@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { GameAudio } from './audio/audioSystem.js';
+import { getDayEscalation } from './game/difficultySystem.js';
 import { createRoadEncounter, pickRandomEncounterKind } from './game/encounterSystem.js';
 import { CargoInventory, ITEM_CATALOG } from './game/inventorySystem.js';
 import { generateRouteChoices } from './game/routeSystem.js';
+import { getBondRankLabel, getStoryEventForDay } from './game/storySystem.js';
 import {
   attemptGearShift,
   createInitialVehicleState,
@@ -11,6 +13,7 @@ import {
 } from './physics/drivetrain.js';
 import { GameUiOverlay } from './ui/uiOverlay.js';
 import { createSmokeSystem } from './world/sceneryProps.js';
+import { WebXrManager } from './world/webxrManager.js';
 import {
   applyWeatherAtmosphere,
   buildRoadStage,
@@ -207,10 +210,23 @@ class KtoraTravelGame {
     this.lastPointerY = 0;
     this.raycaster = new THREE.Raycaster();
 
+    this.difficulty = 'normal';
+    this.bond = 0;
+    this.storyActive = false;
+    this.xr = new WebXrManager(this.renderer, this.scene, this.camera);
+    this.xr.onStateChange = (active) => {
+      this.ui.setVrState(this.xr.supported, active);
+    };
+
     this.ui = new GameUiOverlay({
       onStartNew: (skipTut) => this.startNewGame(skipTut),
       onContinue: () => this.continueSavedGame(),
       onSetMode: (mode) => this.setTransmissionMode(mode),
+      onSetDifficulty: (diff) => {
+        this.difficulty = diff;
+        this.ui.setDifficulty(diff);
+      },
+      onToggleVr: () => this.toggleVrMode(),
       onToggleMode: () => this.setTransmissionMode(this.transmissionMode === 'real_mt' ? 'assist_seq' : 'real_mt'),
       onToggle4WD: () => this.toggle4WD(),
       onToggleCamera: () => this.toggleCamera(),
@@ -253,12 +269,35 @@ class KtoraTravelGame {
     this.registerWindowHandle();
   }
 
+  async toggleVrMode() {
+    this.audio.unlockAndStartBgm();
+    if (!this.xr.supported) {
+      if (this.screen === 'playing') {
+        this.speakHaruka('このブラウザはWebXR（VR）非対応みたい。Meta Quest等のVRブラウザで開くと軽トラの運転席にVR乗車できるよ！', {
+          mood: 'normal',
+          category: 'vr_unsup',
+          cooldownSec: 5,
+        });
+      }
+      return;
+    }
+    if (this.screen === 'title') {
+      this.startNewGame(false);
+    }
+    await this.xr.toggleVr();
+  }
+
   async init() {
     this.savedRun = loadJson(SAVE_KEY, null);
     this.highScore = Number(loadJson(HIGH_SCORE_KEY, 0)) || 0;
 
-    const [templates] = await Promise.all([loadAllAssets(), this.audio.preload()]);
+    const [templates, xrOk] = await Promise.all([
+      loadAllAssets(),
+      this.xr.checkSupport(),
+      this.audio.preload(),
+    ]);
     this.templates = templates;
+    this.ui.setVrState(xrOk, false);
 
     this.truckRig = buildTruckRig(this.templates);
     this.scene.add(this.truckRig.root);
@@ -268,6 +307,8 @@ class KtoraTravelGame {
 
     this.loadTutorialCourse();
     this.ui.setTransmissionMode(this.transmissionMode);
+    this.ui.setDifficulty(this.difficulty);
+    this.ui.setBondUi(this.bond);
     this.ui.setMutedIcon(this.audio.isMuted());
     this.ui.showRadioChannel(this.audio.getChannelMeta(), false);
     this.ui.setReady(Boolean(this.savedRun && this.savedRun.day >= 1));
@@ -279,7 +320,8 @@ class KtoraTravelGame {
       }
     }, 10000);
 
-    requestAnimationFrame((t) => this.loop(t));
+    // WebXR-compatible animation loop
+    this.renderer.setAnimationLoop((t) => this.loop(t));
   }
 
   setTransmissionMode(mode) {
@@ -468,6 +510,10 @@ class KtoraTravelGame {
     this.syncTruckTransform();
   }
 
+  isTouchLayout() {
+    return Boolean(window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 780);
+  }
+
   startNewGame(skipTutorial) {
     this.audio.unlockAndStartBgm();
     this.audio.play('ui');
@@ -476,6 +522,9 @@ class KtoraTravelGame {
     this.inventory.resetStarterLoadout();
     this.day = 1;
     this.score = 0;
+    this.bond = 0;
+    this.storyActive = false;
+    this.ui.setBondUi(0);
     this.inventoryOpen = false;
     this.activeEncounter = null;
     this.encounterTriggerZs = [];
@@ -497,11 +546,14 @@ class KtoraTravelGame {
       this.phase = 'tutorial';
       this.prevDrivePhase = 'tutorial';
       this.loadTutorialCourse();
+      const touch = this.isTouchLayout();
       this.speakHaruka(
-        'おはよう！まずは教習所で本格5MT軽トラの感覚を掴もう。サイドブレーキが引いてあるから、まずは [F] でエンジン始動！',
-        { sub: '① 発進・変速 (1/8): エンジン始動 [F]', mood: 'happy', voice: 'vo_start' }
+        touch
+          ? 'おはよう！まずは教習所で軽トラの感覚を掴もう。サイドブレーキが引いてあるから、下の「🔑始動」ボタンをタップしてエンジンをかけてね！'
+          : 'おはよう！まずは教習所で本格5MT軽トラの感覚を掴もう。サイドブレーキが引いてあるから、まずは [F] でエンジン始動！',
+        { sub: touch ? '① 発進・変速 (1/8): 「🔑始動」をタップ' : '① 発進・変速 (1/8): エンジン始動 [F]', mood: 'happy', voice: 'vo_start' }
       );
-      this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+      this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false);
     }
   }
 
@@ -513,8 +565,12 @@ class KtoraTravelGame {
     this.audio.unlockAndStartBgm();
     this.audio.play('ui');
     const s = this.savedRun;
-    this.day = Math.max(1, Math.min(MAX_DAYS, Number(s.day) || 1));
+    this.day = Math.max(1, Number(s.day) || 1);
     this.score = Number(s.score) || 0;
+    this.bond = Math.max(0, Number(s.bond) || 0);
+    this.ui.setBondUi(this.bond);
+    this.difficulty = s.difficulty && DIFFICULTY_PRESETS[s.difficulty] ? s.difficulty : 'normal';
+    this.ui.setDifficulty(this.difficulty);
     this.transmissionMode = s.transmissionMode === 'assist_seq' ? 'assist_seq' : 'real_mt';
     this.ui.setTransmissionMode(this.transmissionMode);
     this.vehicle.fuel = Number.isFinite(s.fuel) ? s.fuel : 80;
@@ -537,9 +593,11 @@ class KtoraTravelGame {
 
   buildSaveSnapshot() {
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       tutorialCompleted: this.tutorial.completed,
       transmissionMode: this.transmissionMode,
+      difficulty: this.difficulty,
+      bond: this.bond,
       day: this.day,
       maxDays: MAX_DAYS,
       score: this.score,
@@ -614,12 +672,23 @@ class KtoraTravelGame {
 
     if (this.phase === 'tutorial' && this.tutorial.step === 0) {
       this.tutorial.step = 1;
-      this.speakHaruka(
-        this.transmissionMode === 'real_mt'
-          ? 'いい3気筒の音！次はクラッチ [Space] を踏み込んで、[1]キー（または右下のHゲート）で1速に入れてみよう！'
-          : 'いい3気筒の音！次は [E] キーか右下のUPで1速に入れてみよう！',
-        { sub: '① 発進・変速 (2/8): クラッチを踏んで1速へ [Space + 1]', mood: 'happy' }
-      );
+      const touch = this.isTouchLayout();
+      const seq = this.transmissionMode === 'assist_seq';
+      const msg = seq
+        ? touch
+          ? 'いい3気筒の音！次は右下の大きな「▲ UP」ボタンをタップして1速に入れてみよう！'
+          : 'いい3気筒の音！次は [E] キーか右下の「UP」で1速に入れてみよう！'
+        : touch
+          ? 'いい3気筒の音！次は左ペダル「C」を押さえながら、右下のHゲートで1速に入れてみよう！'
+          : 'いい3気筒の音！次はクラッチ [Space] を踏み込んで、[1]キー（または右下のHゲート）で1速に入れてみよう！';
+      const sub = seq
+        ? touch
+          ? '① 発進・変速 (2/8): 「▲ UP」で1速へ'
+          : '① 発進・変速 (2/8): [E] または UP で1速へ'
+        : touch
+          ? '① 発進・変速 (2/8): クラッチ C + Hゲートで1速へ'
+          : '① 発進・変速 (2/8): クラッチを踏んで1速へ [Space + 1]';
+      this.speakHaruka(msg, { sub, mood: 'happy' });
     } else {
       this.speakHaruka(
         poppedNeutral
@@ -664,10 +733,23 @@ class KtoraTravelGame {
     if (this.phase === 'tutorial') {
       if (this.tutorial.step === 1 && targetGear === 1) {
         this.tutorial.step = 2;
-        this.speakHaruka(
-          '1速入ったね！サイドブレーキ [B] を解除して、アクセル [W] を軽く踏みながらクラッチをゆっくり離す（半クラッチ）とスムーズに発進するよ！',
-          { sub: '① 発進・変速 (3/8): サイドB解除 [B] → 半クラッチで発進 → CP1へ', mood: 'focused' }
-        );
+        const touch = this.isTouchLayout();
+        const seq = this.transmissionMode === 'assist_seq';
+        const msg = seq
+          ? touch
+            ? '1速入ったね！下の「🅿サイドB」をタップして解除したら、アクセル「A」を踏んで発進しよう！'
+            : '1速入ったね！サイドブレーキ [B] を解除して、アクセル [W] を踏めば自動で半クラッチ発進するよ！'
+          : touch
+            ? '1速入ったね！「🅿サイドB」を解除して、アクセル「A」を踏みながらクラッチ「C」を離すと発進するよ！'
+            : '1速入ったね！サイドブレーキ [B] を解除して、アクセル [W] を軽く踏みながらクラッチをゆっくり離す（半クラッチ）とスムーズに発進するよ！';
+        const sub = seq
+          ? touch
+            ? '① 発進・変速 (3/8): 🅿サイドB解除 → アクセルAでCP1へ'
+            : '① 発進・変速 (3/8): サイドB解除 [B] → アクセル [W] でCP1へ'
+          : touch
+            ? '① 発進・変速 (3/8): 🅿サイドB解除 → 半クラッチでCP1へ'
+            : '① 発進・変速 (3/8): サイドB解除 [B] → 半クラッチで発進 → CP1へ';
+        this.speakHaruka(msg, { sub, mood: 'focused' });
       } else if (this.tutorial.step === 3 && targetGear === 2) {
         this.speakHaruka('ナイス2速シフトアップ！そのままS字クランク入口（CP2）まで進もう！', {
           sub: '① 発進・変速 (4/8): 2速でS字入口へ',
@@ -712,16 +794,59 @@ class KtoraTravelGame {
     this.openRouteSelection();
   }
 
+  openStoryEvent(completedDay) {
+    this.storyActive = true;
+    this.inventoryOpen = false;
+    this.activeEncounter = null;
+    this.vehicle.speed = 0;
+    this.vehicle.handbrake = true;
+    this.keys.clear();
+    this.analogPedals = { clutch: null, brake: null, gas: null };
+
+    const ev = getStoryEventForDay(completedDay, this.bond);
+    this.ui.updateScreenVisibility(this.screen, this.phase, false, false, true);
+    this.ui.updateNavGuide(false, '', 0, 0);
+    this.audio.playHarukaVoice(ev.mood);
+
+    this.ui.renderStoryEvent(
+      ev,
+      this.bond,
+      getBondRankLabel(this.bond),
+      (choice) => {
+        this.bond += choice.bondDelta ?? 10;
+        this.ui.setBondUi(this.bond);
+        const r = choice.reward ?? {};
+        if (r.hp) this.combat.hp = Math.min(this.combat.maxHp, this.combat.hp + r.hp);
+        if (r.fuel) this.vehicle.fuel = Math.min(100, this.vehicle.fuel + r.fuel);
+        if (r.hull) this.vehicle.hull = Math.min(this.vehicle.maxHull, this.vehicle.hull + r.hull);
+        if (r.ammo) this.combat.reserveAmmo += r.ammo;
+        this.audio.playHarukaVoice(choice.replyMood ?? 'happy');
+        return { bond: this.bond, bondRankLabel: getBondRankLabel(this.bond) };
+      },
+      (choice) => {
+        this.storyActive = false;
+        this.ui.renderStoryEvent(null);
+        if (choice.reward?.finishGame) {
+          this.triggerEnd(true);
+          return;
+        }
+        this.day++;
+        this.openRouteSelection();
+      }
+    );
+  }
+
   openRouteSelection() {
     this.phase = 'route_select';
     this.inventoryOpen = false;
     this.activeEncounter = null;
+    this.storyActive = false;
     this.weaponView.group.visible = false;
     this.vehicle.speed = 0;
     this.vehicle.engineOn = false;
     this.routeChoices = generateRouteChoices(this.day, MAX_DAYS);
     this.ui.renderRouteChoices(this.day, MAX_DAYS, this.routeChoices);
-    this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+    this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false);
     this.ui.updateNavGuide(false, '', 0, 0);
     saveJson(SAVE_KEY, this.buildSaveSnapshot());
   }
@@ -739,7 +864,8 @@ class KtoraTravelGame {
     ];
 
     this.clearStage();
-    this.stage = buildRoadStage(this.templates, route, this.day);
+    const esc = getDayEscalation(this.day, this.difficulty);
+    this.stage = buildRoadStage(this.templates, route, this.day, esc);
     this.scene.add(this.stage.group);
 
     applyWeatherAtmosphere(route.weather, this.scene, this.skyUniforms, this.sunLight, this.hemiLight, this.rainPoints);
@@ -1095,6 +1221,8 @@ class KtoraTravelGame {
     this.ui.showEndScreen(victory, this.score, this.day, {
       odometer: this.vehicle.odometer,
       stalls: this.tutorial.stalls,
+      bond: this.bond,
+      bondLabel: getBondRankLabel(this.bond),
     });
     this.ui.updateScreenVisibility(this.screen, this.phase, false);
   }
@@ -1185,7 +1313,13 @@ class KtoraTravelGame {
       return;
     }
 
-    if (this.screen !== 'playing' || this.inventoryOpen || this.phase === 'route_select' || this.activeEncounter) {
+    if (
+      this.screen !== 'playing' ||
+      this.inventoryOpen ||
+      this.phase === 'route_select' ||
+      this.activeEncounter ||
+      this.storyActive
+    ) {
       this.audio.updateEngine(false, 0, 0, false, 0);
       this.animateHaruka(dt);
       return;
@@ -1216,7 +1350,19 @@ class KtoraTravelGame {
 
   stepDriving(dt) {
     const v = this.vehicle;
-    const gp = this.pollGamepad();
+    const gpRaw = this.pollGamepad();
+    const xrIn = this.xr.pollXrControllers({
+      onIgnition: () => this.toggleIgnition(),
+      onHandbrake: () => this.toggleHandbrake(),
+      onShiftUp: () => this.shiftSequential(1),
+      onShiftDown: () => this.shiftSequential(-1),
+    });
+    const gp = {
+      steer: xrIn.steer !== 0 ? xrIn.steer : gpRaw.steer,
+      gas: xrIn.gas ?? gpRaw.gas,
+      brake: xrIn.brake ?? gpRaw.brake,
+      clutch: xrIn.clutch ?? gpRaw.clutch,
+    };
     if (this.ignitionGraceTimer > 0) this.ignitionGraceTimer = Math.max(0, this.ignitionGraceTimer - dt);
     if (this.assistShiftClutchTimer > 0) this.assistShiftClutchTimer = Math.max(0, this.assistShiftClutchTimer - dt);
 
@@ -1229,7 +1375,11 @@ class KtoraTravelGame {
       if (this.assistShiftClutchTimer > 0) {
         clutchPedal = 1.0;
       } else if (v.gear !== 0 && Math.abs(v.speed) < 2.2) {
-        const gasPressed = this.keys.has('KeyW') || this.keys.has('ArrowUp') || (this.analogPedals.gas ?? 0) > 0.05;
+        const gasPressed =
+          this.keys.has('KeyW') ||
+          this.keys.has('ArrowUp') ||
+          (this.analogPedals.gas ?? 0) > 0.05 ||
+          (gp.gas ?? 0) > 0.05;
         const target = gasPressed ? Math.max(0, 0.56 - Math.abs(v.speed) * 0.28) : 0.92;
         clutchPedal += (target - clutchPedal) * Math.min(1, dt * 8);
       } else {
@@ -1287,6 +1437,7 @@ class KtoraTravelGame {
     const elev = this.stage ? this.stage.getElevation(v.x, v.z) : { y: 0, slopeForward: 0 };
     const slopeAlongHeading = elev.slopeForward * Math.cos(v.heading);
     const surface = this.stage?.getSurface ? this.stage.getSurface(v.x, v.z) : 'asphalt';
+    const esc = getDayEscalation(this.day, this.difficulty);
 
     // 3. Step our verified 240Hz real MT drivetrain physics!
     const ev = stepVehiclePhysics(
@@ -1301,6 +1452,7 @@ class KtoraTravelGame {
         weather: this.weather,
         surface,
         fourWheelDrive: v.fourWheelDrive,
+        fuelMult: esc.fuelMult,
         engineUpgrade: this.inventory.upgrades.engine,
         transmissionMode: this.transmissionMode,
         consumeFuel: this.phase === 'driving',
@@ -1508,14 +1660,10 @@ class KtoraTravelGame {
         return;
       }
       if (v.z <= this.stage.goalZ) {
-        this.score += 300 + this.day * 100;
-        if (this.day >= MAX_DAYS) {
-          this.triggerEnd(true);
-          return;
-        }
-        this.day++;
+        const esc = getDayEscalation(this.day, this.difficulty);
+        this.score += Math.round((300 + this.day * 100) * esc.scoreMult);
         this.audio.play('cheer');
-        this.openRouteSelection();
+        this.openStoryEvent(this.day);
         return;
       }
     } else if (this.phase === 'tutorial') {
@@ -1672,9 +1820,13 @@ class KtoraTravelGame {
 
     const elev = this.stage ? this.stage.getElevation(c.x, c.z) : { y: 0 };
     c.y = elev.y + 1.55;
-    this.camera.position.set(c.x, c.y, c.z);
-    this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.set(c.pitch, c.yaw, 0);
+    if (this.xr?.active) {
+      this.xr.syncRigToSeat(this.truckRig.root, { x: c.x, y: c.y, z: c.z, yaw: c.yaw });
+    } else {
+      this.camera.position.set(c.x, c.y, c.z);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.set(c.pitch, c.yaw, 0);
+    }
 
     const bob = Math.abs(fwd) + Math.abs(strafe) > 0 ? Math.sin(this.simTime * (sprinting ? 14 : 10)) * 0.014 : 0;
     const adsX = this.adsActive ? 0.06 : 0.24;
@@ -1684,6 +1836,7 @@ class KtoraTravelGame {
 
     if (this.stage) {
       const armorReduce = 1 - this.inventory.upgrades.armor * 0.16;
+      const esc = getDayEscalation(this.day, this.difficulty);
       for (const e of this.stage.enemies) {
         if (!e.alive) continue;
         const dx = c.x - e.mesh.position.x;
@@ -1705,7 +1858,7 @@ class KtoraTravelGame {
         e.attackCooldown -= dt;
         if (dist <= (e.kind === 'boar' ? 2.4 : 18) && e.attackCooldown <= 0) {
           e.attackCooldown = e.kind === 'boar' ? 1.3 : 1.6;
-          c.hp = Math.max(0, c.hp - (e.kind === 'sentry' ? 12 : 9) * armorReduce);
+          c.hp = Math.max(0, c.hp - (e.kind === 'sentry' ? 12 : 9) * armorReduce * esc.enemyDmgMult);
           c.damageFlash = 0.5;
           this.audio.play('damage');
           if (c.hp <= 0) {
@@ -1863,6 +2016,10 @@ class KtoraTravelGame {
 
   updateCabCamera() {
     this.truckRig.root.updateMatrixWorld();
+    if (this.xr.active) {
+      this.xr.syncRigToSeat(this.truckRig.root);
+      return;
+    }
     if (this.cameraMode === 'chase') {
       const localChase = new THREE.Vector3(0, 2.55, 5.2);
       const worldChase = localChase.applyMatrix4(this.truckRig.root.matrixWorld);
@@ -1972,7 +2129,6 @@ class KtoraTravelGame {
   }
 
   loop(timeMs) {
-    requestAnimationFrame((t) => this.loop(t));
     if (!this.lastFrameMs) this.lastFrameMs = timeMs;
     const dt = Math.min((timeMs - this.lastFrameMs) / 1000, 0.05);
     this.lastFrameMs = timeMs;

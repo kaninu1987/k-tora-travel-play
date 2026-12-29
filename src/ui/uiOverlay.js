@@ -119,6 +119,14 @@ export class GameUiOverlay {
     this.startRoadtripBtn.addEventListener('click', () => this.cb.onStartNew(true));
     this.titleModeRealBtn.addEventListener('click', () => this.cb.onSetMode('real_mt'));
     this.titleModeAssistBtn.addEventListener('click', () => this.cb.onSetMode('assist_seq'));
+    for (const btn of document.querySelectorAll('[data-diff]')) {
+      btn.addEventListener('click', () => this.cb.onSetDifficulty(btn.dataset.diff));
+    }
+    document.getElementById('btn-title-vr')?.addEventListener('click', () => this.cb.onToggleVr());
+    document.getElementById('btn-vr-toggle')?.addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      this.cb.onToggleVr();
+    });
     this.modeToggleBtn.addEventListener('click', () => {
       this.modeToggleBtn.blur();
       this.cb.onToggleMode();
@@ -298,6 +306,30 @@ export class GameUiOverlay {
     document.getElementById('hud-pad-badge')?.classList.toggle('hidden', !connected);
   }
 
+  setDifficulty(diffId) {
+    for (const btn of document.querySelectorAll('[data-diff]')) {
+      btn.classList.toggle('active', btn.dataset.diff === diffId);
+    }
+  }
+
+  setVrState(supported, active) {
+    const titleVr = document.getElementById('btn-title-vr');
+    const hudVr = document.getElementById('btn-vr-toggle');
+    if (titleVr) {
+      titleVr.textContent = active ? '🥽 VR終了' : supported ? '🥽 VRで乗る (WebXR)' : '🥽 VR (対応機器のみ)';
+      titleVr.style.opacity = supported ? '1' : '0.62';
+    }
+    if (hudVr) {
+      hudVr.textContent = active ? '🥽 VR終了' : '🥽 VR';
+      hudVr.style.background = active ? 'rgba(2,132,199,0.55)' : '';
+    }
+  }
+
+  setBondUi(bond) {
+    const el = document.getElementById('hud-bond');
+    if (el) el.textContent = `♥ 絆 ${bond}`;
+  }
+
   setCameraLabel(mode) {
     if (!this.camToggleBtn) return;
     this.camToggleBtn.textContent = mode === 'cab' ? '📷 運転席 [T]' : '📷 後方視点 [T]';
@@ -358,26 +390,62 @@ export class GameUiOverlay {
     arrowEl.style.transform = `rotate(${((relAngleRad * 180) / Math.PI).toFixed(1)}deg)`;
   }
 
-  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false) {
+  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false) {
+    const modalBusy = inventoryOpen || encounterActive || storyActive;
     this.titleEl.classList.toggle('hidden', screen !== 'title');
     this.hudTopEl.classList.toggle('hidden', screen !== 'playing');
-    this.dialogueEl.classList.toggle(
-      'hidden',
-      screen !== 'playing' || phase === 'route_select' || inventoryOpen || encounterActive
-    );
+    this.dialogueEl.classList.toggle('hidden', screen !== 'playing' || phase === 'route_select' || modalBusy);
     this.driveHudEl.classList.toggle(
       'hidden',
-      screen !== 'playing' || (phase !== 'tutorial' && phase !== 'driving') || inventoryOpen || encounterActive
+      screen !== 'playing' || (phase !== 'tutorial' && phase !== 'driving') || modalBusy
     );
     this.tutorialBtnsEl.classList.toggle('hidden', phase !== 'tutorial');
-    this.fpsHudEl.classList.toggle(
-      'hidden',
-      screen !== 'playing' || phase !== 'onfoot' || inventoryOpen || encounterActive
-    );
+    this.fpsHudEl.classList.toggle('hidden', screen !== 'playing' || phase !== 'onfoot' || modalBusy);
     this.invModalEl.classList.toggle('hidden', screen !== 'playing' || !inventoryOpen);
-    this.routeModalEl.classList.toggle('hidden', screen !== 'playing' || phase !== 'route_select');
+    this.routeModalEl.classList.toggle('hidden', screen !== 'playing' || phase !== 'route_select' || storyActive);
     this.encounterModalEl.classList.toggle('hidden', screen !== 'playing' || !encounterActive);
+    document.getElementById('story-modal')?.classList.toggle('hidden', screen !== 'playing' || !storyActive);
     this.endModalEl.classList.toggle('hidden', screen !== 'gameover' && screen !== 'victory');
+  }
+
+  renderStoryEvent(event, bond, bondRankLabel, onChoose, onNext) {
+    const modal = document.getElementById('story-modal');
+    if (!modal || !event) {
+      modal?.classList.add('hidden');
+      return;
+    }
+    document.getElementById('story-chapter').textContent = event.chapter;
+    document.getElementById('story-location').textContent = `📍 ${event.location}`;
+    document.getElementById('story-bond-rank').textContent = `${bondRankLabel} (${bond})`;
+    document.getElementById('story-portrait').src = HARUKA_PORTRAIT_MAP[event.mood] ?? HARUKA_PORTRAIT_MAP.normal;
+    document.getElementById('story-text').textContent = event.opening;
+
+    const choicesEl = document.getElementById('story-choices');
+    const nextBtn = document.getElementById('btn-story-next');
+    choicesEl.innerHTML = '';
+    nextBtn.classList.add('hidden');
+
+    for (const ch of event.choices) {
+      const btn = document.createElement('button');
+      btn.className = 'enc-opt-btn opt-primary';
+      btn.innerHTML = `<span class="enc-opt-label">${ch.label}</span><span class="enc-opt-hint">${ch.rewardText}</span>`;
+      btn.addEventListener('click', () => {
+        const result = onChoose(ch);
+        document.getElementById('story-portrait').src = HARUKA_PORTRAIT_MAP[ch.replyMood] ?? HARUKA_PORTRAIT_MAP.happy;
+        document.getElementById('story-text').textContent = ch.reply;
+        document.getElementById('story-bond-rank').textContent = `${result.bondRankLabel} (${result.bond})`;
+        choicesEl.innerHTML = '';
+        nextBtn.textContent = ch.reward?.finishGame
+          ? 'エンディングを見る →'
+          : ch.reward?.endlessContinue
+            ? 'エンドレス遠征へ出発する →'
+            : '次のルートを選択する →';
+        nextBtn.classList.remove('hidden');
+        nextBtn.onclick = () => onNext(ch);
+      });
+      choicesEl.appendChild(btn);
+    }
+    modal.classList.remove('hidden');
   }
 
   renderEncounter(enc) {
@@ -405,9 +473,11 @@ export class GameUiOverlay {
   renderRouteChoices(day, maxDays, routes) {
     const title = document.getElementById('route-modal-title');
     title.textContent =
-      day >= maxDays
-        ? `DAY ${day} — 最終ルート選択（シンヨコハマへ）`
-        : `DAY ${day} / ${maxDays} — 次のルートを選択`;
+      day > maxDays
+        ? `DAY ${day}（エンドレス遠征）— さらなる未踏ルートを選択`
+        : day === maxDays
+          ? `DAY ${day} — 最終ルート選択（シンヨコハマへ）`
+          : `DAY ${day} / ${maxDays} — 次のルートを選択`;
     const list = document.getElementById('route-cards');
     list.innerHTML = '';
     for (const r of routes) {
@@ -432,6 +502,7 @@ export class GameUiOverlay {
   showEndScreen(victory, score, day, stats = {}) {
     const km = ((stats.odometer ?? 0) / 1000).toFixed(2);
     const stalls = stats.stalls ?? 0;
+    const bondText = stats.bondLabel ? `${stats.bondLabel} (${stats.bond ?? 0})` : `${stats.bond ?? 0}`;
     const rank =
       victory && score >= 1800 && stalls <= 2
         ? 'S（伝説の軽トラ職人）'
@@ -443,10 +514,10 @@ export class GameUiOverlay {
 
     if (victory) {
       this.endTitleEl.textContent = '希望の港町・シンヨコハマ到達！';
-      this.endDescEl.textContent = `ハルカ「やったね！ボロボロの軽トラでここまで走り抜いたよ！」\n\n評価ランク: ${rank}\n到達日数: ${day}日 / スコア: ${score}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
+      this.endDescEl.textContent = `ハルカ「やったね！ボロボロの軽トラでここまで走り抜いたよ！」\n\n評価ランク: ${rank}\nハルカとの絆: ${bondText}\n到達日数: ${day}日 / スコア: ${score}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
     } else {
       this.endTitleEl.textContent = '旅の途中で力尽きた…';
-      this.endDescEl.textContent = `ハルカ「大丈夫、またここからやり直そう！」\n\n到達日数: Day ${day} / スコア: ${score}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
+      this.endDescEl.textContent = `ハルカ「大丈夫、またここからやり直そう！」\n\nハルカとの絆: ${bondText}\n到達日数: Day ${day} / スコア: ${score}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
     }
   }
 
