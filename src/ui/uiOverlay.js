@@ -46,6 +46,8 @@ export class GameUiOverlay {
     this.hudWeatherEl = document.getElementById('hud-weather');
     this.hudScoreEl = document.getElementById('hud-score');
     this.modeToggleBtn = document.getElementById('btn-mode-toggle');
+    this.camToggleBtn = document.getElementById('btn-cam-toggle');
+    this.lightToggleBtn = document.getElementById('btn-light-toggle');
     this.radioBtnEl = document.getElementById('btn-radio');
     this.radioToastEl = document.getElementById('radio-toast');
     this.revMatchBannerEl = document.getElementById('revmatch-banner');
@@ -66,13 +68,16 @@ export class GameUiOverlay {
     this.hullBarEl = document.getElementById('dash-hull-fill');
     this.biteBarEl = document.getElementById('dash-bite-fill');
     this.clutchBadgeEl = document.getElementById('dash-clutch');
+    this.slopeBadgeEl = document.getElementById('dash-slope');
     this.engbBadgeEl = document.getElementById('dash-engb');
+    this.clutchHotBadgeEl = document.getElementById('dash-clutch-hot');
     this.slipBadgeEl = document.getElementById('dash-slip');
     this.engineBadgeEl = document.getElementById('vbtn-ignite');
     this.handbrakeBtnEl = document.getElementById('vbtn-handbrake');
     this.shiftUpBtnEl = document.getElementById('vbtn-shift-up');
     this.shiftDownBtnEl = document.getElementById('vbtn-shift-down');
 
+    this.clutchTrackEl = document.getElementById('pedal-clutch');
     this.clutchPedalFillEl = document.getElementById('pedal-clutch-fill');
     this.clutchPedalValEl = document.getElementById('pedal-clutch-val');
     this.brakePedalFillEl = document.getElementById('pedal-brake-fill');
@@ -112,10 +117,27 @@ export class GameUiOverlay {
     this.startRoadtripBtn.addEventListener('click', () => this.cb.onStartNew(true));
     this.titleModeRealBtn.addEventListener('click', () => this.cb.onSetMode('real_mt'));
     this.titleModeAssistBtn.addEventListener('click', () => this.cb.onSetMode('assist_seq'));
-    this.modeToggleBtn.addEventListener('click', () => this.cb.onToggleMode());
+    this.modeToggleBtn.addEventListener('click', () => {
+      this.modeToggleBtn.blur();
+      this.cb.onToggleMode();
+    });
+    this.camToggleBtn?.addEventListener('click', () => {
+      this.camToggleBtn.blur();
+      this.cb.onToggleCamera();
+    });
+    this.lightToggleBtn?.addEventListener('click', () => {
+      this.lightToggleBtn.blur();
+      this.cb.onToggleHeadlights();
+    });
 
-    this.muteBtn.addEventListener('click', () => this.cb.onToggleMute());
-    this.radioBtnEl.addEventListener('click', () => this.cb.onCycleRadio());
+    this.muteBtn.addEventListener('click', () => {
+      this.muteBtn.blur();
+      this.cb.onToggleMute();
+    });
+    this.radioBtnEl.addEventListener('click', () => {
+      this.radioBtnEl.blur();
+      this.cb.onCycleRadio();
+    });
     document.getElementById('btn-skip-tut')?.addEventListener('click', () => this.cb.onSkipTutorial());
     document.getElementById('btn-retry-tut')?.addEventListener('click', () => this.cb.onRetryTutorial());
     document.getElementById('btn-open-inv')?.addEventListener('click', () => this.cb.onToggleInventory());
@@ -263,6 +285,18 @@ export class GameUiOverlay {
     this.titleModeAssistBtn.classList.toggle('active', !isReal);
     this.modeToggleBtn.textContent = isReal ? '⚙ リアルMT' : '⚡ 簡易シーケンシャル';
     this.modeToggleBtn.className = `hud-btn ${isReal ? 'mode-mt' : 'mode-seq'}`;
+  }
+
+  setCameraLabel(mode) {
+    if (!this.camToggleBtn) return;
+    this.camToggleBtn.textContent = mode === 'cab' ? '📷 運転席 [T]' : '📷 後方視点 [T]';
+  }
+
+  setHeadlightsUi(on) {
+    if (!this.lightToggleBtn) return;
+    this.lightToggleBtn.textContent = on ? '💡 ライトON [L]' : '💡 ライト [L]';
+    this.lightToggleBtn.style.borderColor = on ? '#fbbf24' : '';
+    this.lightToggleBtn.style.color = on ? '#fef3c7' : '';
   }
 
   setMutedIcon(muted) {
@@ -449,8 +483,10 @@ export class GameUiOverlay {
     this.gasPedalFillEl.style.height = `${gPct}%`;
     this.gasPedalValEl.textContent = `${gPct}%`;
 
-    // Status Badges
+    // Status Badges & Bite-zone pedal glow
     const inBite = v.clutch >= 0.22 && v.clutch <= 0.75;
+    this.clutchTrackEl?.classList.toggle('in-bite', inBite);
+
     if (v.gearGrindFlash > 0) {
       this.clutchBadgeEl.textContent = 'ガリッ！クラッチ!';
       this.clutchBadgeEl.className = 'badge warn';
@@ -465,7 +501,23 @@ export class GameUiOverlay {
       this.clutchBadgeEl.className = 'badge';
     }
 
+    // Road Grade / Slope Indicator (%)
+    if (this.slopeBadgeEl) {
+      const gradePct = Math.round(Math.tan(v.terrainPitch || 0) * 100);
+      if (gradePct >= 3) {
+        this.slopeBadgeEl.textContent = `▲ 上り ${gradePct}%`;
+        this.slopeBadgeEl.className = 'badge slope-up';
+      } else if (gradePct <= -3) {
+        this.slopeBadgeEl.textContent = `▼ 下り ${Math.abs(gradePct)}%`;
+        this.slopeBadgeEl.className = 'badge slope-dn';
+      } else {
+        this.slopeBadgeEl.textContent = '平坦 0%';
+        this.slopeBadgeEl.className = 'badge';
+      }
+    }
+
     this.engbBadgeEl.classList.toggle('hidden', v.engineBraking < 0.2);
+    this.clutchHotBadgeEl?.classList.toggle('hidden', v.clutchTemp < 0.65);
     this.slipBadgeEl.classList.toggle('hidden', !v.wheelspin);
     this.shiftUpBtnEl.classList.toggle('shift-ready', clutchReady);
     this.shiftDownBtnEl.classList.toggle('shift-ready', clutchReady);
