@@ -72,6 +72,74 @@ export function createRoadEncounter(kind, day) {
     };
   }
 
+  if (kind === 'abandoned_gas_station') {
+    return {
+      id,
+      kind,
+      badge: '⛽ 廃墟のセルフ給油所',
+      title: '地下タンクにまだガソリンが残っていそうだ！',
+      description:
+        '傾いたキャノピーの下に手動ポンプが残っている。満タン近くまで汲み上げられそうだが、ポンプのギシギシいう音に変異獣が寄ってくるかもしれない。',
+      harukaLine:
+        '見て、手動ポンプがまだ生きてるよ！思い切ってたっぷり給油する？それとも控えめに済ませる？',
+      harukaMood: 'happy',
+      options: [
+        {
+          id: 'fight',
+          label: '⛽ ポンプ全開で満タン給油する（リスクあり）',
+          hint: '燃料 +45% 回復・ただし騒音で変異獣が出現しFPS戦闘へ！',
+          style: 'primary',
+        },
+        {
+          id: 'ram',
+          label: '🔧 静かに少量だけ抜き取ってすぐ出発',
+          hint: '安全に燃料 +22% 回復・スコア+60',
+          style: 'neutral',
+        },
+        {
+          id: 'detour',
+          label: '🛣 念のため立ち寄らず通過する',
+          hint: 'ノーリスク・そのまま走行継続',
+          style: 'neutral',
+        },
+      ],
+    };
+  }
+
+  if (kind === 'stranded_survivor') {
+    return {
+      id,
+      kind,
+      badge: '🤝 路肩の旅人トレーダー',
+      title: '壊れたバンを修理中の生存者が手を振っている',
+      description:
+        '「おっ、走る軽トラとは珍しいな！こっちは弾薬とガソリンが心許なくてな。少し分けてくれるなら、とっておきの軽トラ用パーツや修理を譲るぜ！」',
+      harukaLine:
+        'わっ、他の生存者さんだ！友好的な人みたいだよ、物資を交換してみる？',
+      harukaMood: 'happy',
+      options: [
+        {
+          id: 'fight',
+          label: '⚙️ 燃料を15%分けて「機械部品＋装甲材」を貰う',
+          hint: '燃料 -15% → 荷台に機械部品＆装甲材を追加・スコア+110',
+          style: 'primary',
+        },
+        {
+          id: 'ram',
+          label: '🔧 予備弾薬を8発分けて車体をフル整備してもらう',
+          hint: '予備弾薬 -8発 → 車体耐久 +45 & 体力 +30 回復',
+          style: 'neutral',
+        },
+        {
+          id: 'detour',
+          label: '👋 挨拶だけして先を急ぐ',
+          hint: '消費なし・情報交換でスコア+45',
+          style: 'neutral',
+        },
+      ],
+    };
+  }
+
   return {
     id,
     kind: 'mutant_scavengers',
@@ -106,9 +174,15 @@ export function createRoadEncounter(kind, day) {
 }
 
 export function pickRandomEncounterKind(day, usedKinds) {
-  const all = ['boar_herd', 'raider_roadblock', 'mutant_scavengers'];
+  const all = [
+    'boar_herd',
+    'raider_roadblock',
+    'mutant_scavengers',
+    'abandoned_gas_station',
+    'stranded_survivor',
+  ];
   const unused = all.filter((k) => !usedKinds.has(k));
   const pool = unused.length > 0 ? unused : all;
-  const idx = Math.floor((Math.random() * pool.length + day * 0.17) % pool.length);
+  const idx = Math.floor((Math.random() * pool.length + day * 0.19) % pool.length);
   return pool[idx];
 }

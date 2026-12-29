@@ -351,7 +351,7 @@ function create3DDashCluster() {
     drawLamp(208, 112, 'PKB', v.handbrake, '#ef4444');
     drawLamp(260, 112, 'ENG', !v.engineOn, '#f59e0b');
     drawLamp(208, 142, 'CLU', v.clutch >= 0.62, '#38bdf8');
-    drawLamp(260, 142, 'FUEL', v.fuel < 22, '#f97316');
+    drawLamp(260, 142, v.fourWheelDrive ? '4WD' : 'FUEL', v.fourWheelDrive || v.fuel < 22, v.fourWheelDrive ? '#22c55e' : '#f97316');
 
     texture.needsUpdate = true;
   };
@@ -772,6 +772,7 @@ export function buildTutorialStage(templates) {
     goalZ: -408,
     getElevation,
     getRoadCorridor,
+    getSurface: () => 'asphalt',
   };
 }
 
@@ -948,6 +949,66 @@ export function buildRoadStage(templates, route, day) {
     });
   });
 
+  // Surface hazard zones: muddy dirt stretches & glossy road puddles (4WD shines here!)
+  const surfaceZones = [];
+  const dirtMat = new THREE.MeshStandardMaterial({
+    color: '#6b4f35',
+    roughness: 0.96,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const puddleMat = new THREE.MeshStandardMaterial({
+    color: '#38566e',
+    roughness: 0.14,
+    metalness: 0.55,
+    transparent: true,
+    opacity: 0.78,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+
+  const dirtSegments = [
+    { zMin: -Math.round(stageLength * 0.42), zMax: -Math.round(stageLength * 0.28) },
+    { zMin: -Math.round(stageLength * 0.88), zMax: -Math.round(stageLength * 0.74) },
+  ];
+  for (const seg of dirtSegments) {
+    surfaceZones.push({ type: 'dirt', zMin: seg.zMin, zMax: seg.zMax, xCenter: null, radius: 0 });
+    for (let z = seg.zMax; z >= seg.zMin; z -= 8) {
+      const cx = getCenterX(z);
+      const y = getElevation(cx, z).y;
+      const patch = new THREE.Mesh(new THREE.PlaneGeometry(11.6, 8.4), dirtMat);
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.set(cx, y + 0.045, z);
+      group.add(patch);
+    }
+  }
+
+  const puddleCount = route.weather === 'rain' ? 7 : 3;
+  for (let i = 0; i < puddleCount; i++) {
+    const pz = -45 - ((stageLength - 95) * (i + 0.35)) / puddleCount;
+    const cx = getCenterX(pz);
+    const px = cx + (i % 2 === 0 ? -1.8 : 1.8);
+    const py = getElevation(px, pz).y;
+    const rad = 2.6 + (i % 2) * 0.8;
+    const puddle = new THREE.Mesh(new THREE.CircleGeometry(rad, 16), puddleMat);
+    puddle.rotation.x = -Math.PI / 2;
+    puddle.position.set(px, py + 0.055, pz);
+    group.add(puddle);
+    surfaceZones.push({ type: 'puddle', zMin: pz - rad, zMax: pz + rad, xCenter: px, radius: rad });
+  }
+
+  const getSurface = (x, z) => {
+    for (const sz of surfaceZones) {
+      if (sz.type === 'puddle') {
+        if (Math.hypot(x - sz.xCenter, z - (sz.zMin + sz.zMax) * 0.5) <= sz.radius) return 'puddle';
+      }
+    }
+    for (const sz of surfaceZones) {
+      if (sz.type === 'dirt' && z >= sz.zMin && z <= sz.zMax) return 'dirt';
+    }
+    return 'asphalt';
+  };
+
   // Goal Torii Gate
   const goalZ = -stageLength;
   const goalTorii = toriiTpl.clone(true);
@@ -971,6 +1032,7 @@ export function buildRoadStage(templates, route, day) {
     goalZ,
     getElevation,
     getRoadCorridor,
+    getSurface,
   };
 }
 
