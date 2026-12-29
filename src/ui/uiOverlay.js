@@ -287,10 +287,15 @@ export class GameUiOverlay {
 
   setTransmissionMode(mode) {
     const isReal = mode === 'real_mt';
+    document.body.classList.toggle('mode-assist', !isReal);
     this.titleModeRealBtn.classList.toggle('active', isReal);
     this.titleModeAssistBtn.classList.toggle('active', !isReal);
     this.modeToggleBtn.textContent = isReal ? '⚙ リアルMT' : '⚡ 簡易シーケンシャル';
     this.modeToggleBtn.className = `hud-btn ${isReal ? 'mode-mt' : 'mode-seq'}`;
+  }
+
+  setGamepadConnected(connected) {
+    document.getElementById('hud-pad-badge')?.classList.toggle('hidden', !connected);
   }
 
   setCameraLabel(mode) {
@@ -424,13 +429,24 @@ export class GameUiOverlay {
     }
   }
 
-  showEndScreen(victory, score, day) {
+  showEndScreen(victory, score, day, stats = {}) {
+    const km = ((stats.odometer ?? 0) / 1000).toFixed(2);
+    const stalls = stats.stalls ?? 0;
+    const rank =
+      victory && score >= 1800 && stalls <= 2
+        ? 'S（伝説の軽トラ職人）'
+        : victory && score >= 1200
+          ? 'A（熟練MTドライバー）'
+          : victory
+            ? 'B（シンヨコハマ到達）'
+            : 'C（旅の途中）';
+
     if (victory) {
       this.endTitleEl.textContent = '希望の港町・シンヨコハマ到達！';
-      this.endDescEl.textContent = `ハルカ「やったね！ボロボロの軽トラでここまで走り抜いたよ！」\n到達日数: ${day}日 / スコア: ${score}`;
+      this.endDescEl.textContent = `ハルカ「やったね！ボロボロの軽トラでここまで走り抜いたよ！」\n\n評価ランク: ${rank}\n到達日数: ${day}日 / スコア: ${score}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
     } else {
       this.endTitleEl.textContent = '旅の途中で力尽きた…';
-      this.endDescEl.textContent = `ハルカ「大丈夫、またここからやり直そう！」\n到達日数: Day ${day} / スコア: ${score}`;
+      this.endDescEl.textContent = `ハルカ「大丈夫、またここからやり直そう！」\n\n到達日数: Day ${day} / スコア: ${score}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
     }
   }
 

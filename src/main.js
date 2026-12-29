@@ -1092,26 +1092,77 @@ class KtoraTravelGame {
     saveJson(HIGH_SCORE_KEY, this.highScore);
     removeKey(SAVE_KEY);
     this.audio.play(victory ? 'cheer' : 'damage');
-    this.ui.showEndScreen(victory, this.score, this.day);
+    this.ui.showEndScreen(victory, this.score, this.day, {
+      odometer: this.vehicle.odometer,
+      stalls: this.tutorial.stalls,
+    });
     this.ui.updateScreenVisibility(this.screen, this.phase, false);
   }
 
-  pollGamepad() {
+  pollGamepad(mode = 'driving') {
     const pads = navigator.getGamepads?.();
     const gp = pads ? pads.find((p) => p && p.connected) : null;
-    if (!gp) return { steer: 0, gas: null, brake: null, clutch: null };
-    const dead = (v) => (Math.abs(v) < 0.12 ? 0 : v);
-    const steer = -dead(gp.axes[0] ?? 0);
-    const gas = gp.buttons[7]?.value ?? 0;
-    const brake = gp.buttons[6]?.value ?? 0;
-    const clutch = gp.buttons[4]?.pressed ? 1 : null;
-    const up = Boolean(gp.buttons[5]?.pressed);
-    const dn = Boolean(gp.buttons[2]?.pressed);
-    if (up && !this.prevGamepadShiftUp) this.shiftSequential(1);
-    if (dn && !this.prevGamepadShiftDown) this.shiftSequential(-1);
-    this.prevGamepadShiftUp = up;
-    this.prevGamepadShiftDown = dn;
-    return { steer, gas: gas > 0.04 ? gas : null, brake: brake > 0.04 ? brake : null, clutch };
+    this.ui.setGamepadConnected(Boolean(gp));
+    if (!gp) {
+      return { steer: 0, gas: null, brake: null, clutch: null, moveX: 0, moveY: 0, lookX: 0, lookY: 0 };
+    }
+
+    if (!this.prevGpBtns) this.prevGpBtns = {};
+    const justPressed = (idx) => {
+      const now = Boolean(gp.buttons[idx]?.pressed);
+      const prev = Boolean(this.prevGpBtns[idx]);
+      this.prevGpBtns[idx] = now;
+      return now && !prev;
+    };
+
+    const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
+    const lx = dead(gp.axes[0] ?? 0);
+    const ly = dead(gp.axes[1] ?? 0);
+    const rx = dead(gp.axes[2] ?? 0);
+    const ry = dead(gp.axes[3] ?? 0);
+
+    const rt = gp.buttons[7]?.value ?? 0;
+    const lt = gp.buttons[6]?.value ?? 0;
+
+    if (mode === 'onfoot') {
+      if (justPressed(0)) this.dismountOrBoard(); // A = Board truck
+      if (justPressed(2)) this.startReload();     // X = Reload
+      if (justPressed(14)) this.toggleInventory();// D-pad Left = Inventory
+      if (rt > 0.45) this.fireWeapon();           // RT = Fire
+      this.adsActive = lt > 0.35 || this.adsActive;
+      if (lt <= 0.1 && !this.pointerDragging) this.adsActive = false;
+      return { steer: 0, gas: null, brake: null, clutch: null, moveX: lx, moveY: -ly, lookX: rx, lookY: ry };
+    }
+
+    // Driving mode full gamepad map:
+    // L-Stick = Steer | RT = Gas | LT = Brake | LB = Full Clutch | R-Stick Down = Analog Half-Clutch (0..100%)
+    // RB = Shift Up | X = Shift Down | Y / Start = Ignition | B = Handbrake | A = Dismount
+    // D-Pad: Up = 4WD | Down = Headlights | Left = Inventory | Right = Radio | Select = Camera
+    if (justPressed(5)) this.shiftSequential(1);       // RB
+    if (justPressed(2)) this.shiftSequential(-1);      // X
+    if (justPressed(3) || justPressed(9)) this.toggleIgnition(); // Y / Start
+    if (justPressed(1)) this.toggleHandbrake();        // B
+    if (justPressed(0) && this.dismountLockTimer <= 0) this.dismountOrBoard(); // A
+    if (justPressed(8)) this.toggleCamera();           // Select / Back
+    if (justPressed(12)) this.toggle4WD();             // D-pad Up
+    if (justPressed(13)) this.toggleHeadlights();      // D-pad Down
+    if (justPressed(14)) this.toggleInventory();       // D-pad Left
+    if (justPressed(15)) this.cycleRadio();            // D-pad Right
+
+    const lbClutch = gp.buttons[4]?.pressed ? 1.0 : 0;
+    const analogStickClutch = ry > 0.08 ? Math.min(1, ry) : 0;
+    const clutchVal = Math.max(lbClutch, analogStickClutch);
+
+    return {
+      steer: -lx,
+      gas: rt > 0.04 ? rt : null,
+      brake: lt > 0.04 ? lt : null,
+      clutch: clutchVal > 0.04 ? clutchVal : null,
+      moveX: 0,
+      moveY: 0,
+      lookX: 0,
+      lookY: 0,
+    };
   }
 
   stepSimulation(dt) {
@@ -1596,10 +1647,17 @@ class KtoraTravelGame {
         c.reserveAmmo -= take;
       }
     }
+    const gp = this.pollGamepad('onfoot');
     if (this.keys.has('ArrowLeft')) c.yaw += 2.2 * dt;
     if (this.keys.has('ArrowRight')) c.yaw -= 2.2 * dt;
-    const fwd = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    if (gp.lookX !== 0) c.yaw -= gp.lookX * 2.4 * dt;
+    if (gp.lookY !== 0) c.pitch = Math.max(-0.65, Math.min(0.65, c.pitch - gp.lookY * 1.9 * dt));
+
+    const fwd =
+      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+      (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) +
+      gp.moveY;
+    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + gp.moveX;
     const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.adsActive;
     const moveSpeed = this.adsActive ? 3.2 : sprinting ? 8.0 : 5.4;
     c.x += (-Math.sin(c.yaw) * fwd + Math.cos(c.yaw) * strafe) * moveSpeed * dt;
