@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GameAudio } from './audio/audioSystem.js';
 import { getDayEscalation } from './game/difficultySystem.js';
 import { createRoadEncounter, pickRandomEncounterKind } from './game/encounterSystem.js';
@@ -12,6 +17,11 @@ import {
   stepVehiclePhysics,
 } from './physics/drivetrain.js';
 import { GameUiOverlay } from './ui/uiOverlay.js';
+import {
+  CinematicGradeShader,
+  createProceduralEnvironment,
+  updateAnimatedWater,
+} from './world/pbrMaterials.js';
 import { createSmokeSystem } from './world/sceneryProps.js';
 import { WebXrManager } from './world/webxrManager.js';
 import {
@@ -78,30 +88,48 @@ class KtoraTravelGame {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2('#d9a882', 0.0052);
+    this.scene.environment = createProceduralEnvironment(this.renderer);
 
     this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.08, 380);
     this.scene.add(this.camera);
 
+    // Modern PBR Post-Processing Pipeline (Render -> UnrealBloom -> CinematicGrade -> Filmic Output)
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.34, // crisp subtle bloom on sun halo, lights, beacons, wet glints
+      0.52,
+      0.92
+    );
+    this.composer.addPass(this.bloomPass);
+    this.gradePass = new ShaderPass(CinematicGradeShader);
+    this.composer.addPass(this.gradePass);
+    this.composer.addPass(new OutputPass());
+
     this.hemiLight = new THREE.HemisphereLight('#b8d6f0', '#5c5240', 1.35);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#fff0d2', 2.7);
+    this.sunLight = new THREE.DirectionalLight('#fff0d2', 2.75);
     this.sunLight.position.set(22, 34, 18);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 120;
     this.sunLight.shadow.camera.left = -30;
     this.sunLight.shadow.camera.right = 30;
     this.sunLight.shadow.camera.top = 30;
     this.sunLight.shadow.camera.bottom = -30;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -342,6 +370,7 @@ class KtoraTravelGame {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.composer?.setSize(window.innerWidth, window.innerHeight);
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -498,6 +527,10 @@ class KtoraTravelGame {
     this.vehicle.stalled = false;
     this.vehicle.handbrake = handbrakeOn;
     this.vehicle.wheelspin = false;
+    this.vehicle.waterDepth = 0;
+    this.vehicle.waterIntakeLevel = 0;
+    this.vehicle.mudSink = 0;
+    this.vehicle.lastMudMoveDir = 0;
     this.vehicle.clutch = 0;
     this.vehicle.clutchCoupling = 1;
     this.vehicle.biteLoad = 0;
@@ -1477,7 +1510,16 @@ class KtoraTravelGame {
       );
     }
 
-    // Surface dust / puddle / flooded wading splash particles & Haruka coaching
+    if (ev.mudRockProgress) {
+      this.audio.play('shift', 0.88);
+      this.speakHaruka('ナイス前後揺すり！轍（わだち）が踏み固まってタイヤが浮いてきたよ、そのまま4WD＋1速でじわっと抜けて！', {
+        mood: 'happy',
+        category: 'mud_rock',
+        cooldownSec: 5,
+      });
+    }
+
+    // Surface dust / mud / puddle / flooded wading splash particles & Haruka coaching
     if (waterDepth >= 0.22) {
       if (Math.abs(v.speed) > 1.0 && Math.random() < dt * 28) {
         const rearX = v.x + Math.sin(v.heading) * 0.9;
@@ -1489,6 +1531,24 @@ class KtoraTravelGame {
           '冠水エリアだよ！赤いポール側は深くてエンジン水没しちゃう！青いポール側の浅瀬を低速＋4WDで渡ろう！（荷台でシュノーケル改造も有効！）',
           { mood: 'worried', category: 'flood_tip', cooldownSec: 26 }
         );
+      }
+    } else if (surface === 'mud') {
+      if ((v.wheelspin || Math.abs(v.speed) > 0.8) && Math.random() < dt * (v.wheelspin ? 36 : 16)) {
+        const rearX = v.x + Math.sin(v.heading) * 1.15;
+        const rearZ = v.z + Math.cos(v.heading) * 1.15;
+        this.smoke.spawn(rearX, v.y + 0.22, rearZ, '#3d2817', v.wheelspin ? 1.55 : 0.95, 0.72, v.wheelspin ? 1.4 : 0.7);
+      }
+      if ((v.mudSink || 0) >= 0.42) {
+        this.speakHaruka(
+          'うわっ、泥に深くハマった！アクセル全開だと空転して沈むよ！[G]で4WD ON＋1速で優しく踏むか、Rと1速を交互に切り替えて前後に揺すって脱出しよう！',
+          { mood: 'surprised', category: 'mud_stuck', cooldownSec: 16 }
+        );
+      } else if (!v.fourWheelDrive) {
+        this.speakHaruka('深いぬかるみ（泥濘）だ！[G]で4WDを入れて、1〜2速で空転させないよう丁寧に抜けよう！', {
+          mood: 'focused',
+          category: 'mud_tip',
+          cooldownSec: 24,
+        });
       }
     } else if (Math.abs(v.speed) > 2.2) {
       const rearX = v.x + Math.sin(v.heading) * 1.15;
@@ -1525,7 +1585,7 @@ class KtoraTravelGame {
       if (v.wheelspin) {
         const rearX = v.x + Math.sin(v.heading) * 1.1;
         const rearZ = v.z + Math.cos(v.heading) * 1.1;
-        this.smoke.spawn(rearX, v.y + 0.18, rearZ, '#e2e8f0', 1.15, 0.65, 0.5);
+        this.smoke.spawn(rearX, v.y + 0.18, rearZ, surface === 'mud' ? '#422a18' : '#e2e8f0', 1.15, 0.65, 0.5);
       }
       if (v.clutchTemp > 0.72) {
         this.speakHaruka('あっ、クラッチが焦げ臭いよ！半クラッチを長く引きずりすぎないよう早めに繋ごう！', {
@@ -1573,6 +1633,7 @@ class KtoraTravelGame {
 
     if (ev.revMatchEvent === 'perfect') {
       this.score += 35;
+      v.clutchTemp = Math.max(0, v.clutchTemp - 0.12);
       this.speakHaruka('うわぁ、完璧な回転合わせ（ブリッピング）！！プロ顔負けのシフトダウンだね！', {
         mood: 'happy',
         category: 'revmatch',
@@ -2011,8 +2072,9 @@ class KtoraTravelGame {
     const idleVib = v.engineOn ? Math.sin(this.simTime * (28 + v.rpm * 0.01)) * 0.0022 : 0;
     const lugVib = v.lugShudder > 0 ? Math.sin(this.simTime * 54) * v.lugShudder * 0.012 : 0;
     const jolt = v.shakeTimer > 0 ? Math.sin(this.simTime * 68) * 0.025 * Math.min(1, v.shakeTimer * 4) : 0;
+    const mudDrop = (v.mudSink || 0) * 0.24;
 
-    r.root.position.set(v.x + jolt + lugVib, v.y + idleVib, v.z);
+    r.root.position.set(v.x + jolt + lugVib, v.y + idleVib - mudDrop, v.z);
     r.root.rotation.order = 'YXZ';
     r.root.rotation.set(v.pitch, v.heading, v.roll);
 
@@ -2163,9 +2225,14 @@ class KtoraTravelGame {
     this.lastFrameMs = timeMs;
     if (this.paused) return;
 
+    updateAnimatedWater(dt);
     this.stepSimulation(dt);
     this.updateUiFrame();
-    this.renderer.render(this.scene, this.camera);
+    if (this.xr?.active || !this.composer) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render();
+    }
   }
 }
 

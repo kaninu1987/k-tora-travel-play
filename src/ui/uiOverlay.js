@@ -618,6 +618,7 @@ export class GameUiOverlay {
 
     if (this.surfaceBadgeEl) {
       const wDepth = v.waterDepth || 0;
+      const mudSinkPct = Math.round((v.mudSink || 0) * 100);
       if (wDepth >= 0.2) {
         const cm = Math.round(wDepth * 100);
         const limitCm = params.hasSnorkel ? 95 : 50;
@@ -627,6 +628,14 @@ export class GameUiOverlay {
         } else {
           this.surfaceBadgeEl.textContent = `🌊 冠水 ${cm}cm / 限界${limitCm}cm`;
           this.surfaceBadgeEl.className = 'badge slope-dn';
+        }
+      } else if (v.surface === 'mud' || mudSinkPct >= 10) {
+        if (mudSinkPct >= 45) {
+          this.surfaceBadgeEl.textContent = `🟤 ぬかるみ沈込 ${mudSinkPct}% (4WD+1速/R揺すり)`;
+          this.surfaceBadgeEl.className = 'badge warn';
+        } else {
+          this.surfaceBadgeEl.textContent = `🟤 ぬかるみ 沈込 ${mudSinkPct}%`;
+          this.surfaceBadgeEl.className = 'badge slope-up';
         }
       } else if (v.surface === 'dirt') {
         this.surfaceBadgeEl.textContent = '🏜 ダート';
@@ -650,16 +659,16 @@ export class GameUiOverlay {
     this.fuelBarEl.style.width = `${Math.max(0, Math.min(100, v.fuel))}%`;
     this.hullBarEl.style.width = `${Math.max(0, Math.min(100, (v.hull / v.maxHull) * 100))}%`;
 
-    // Rev-Match Banner
+    // Rev-Match Banner (ブリッピング / 回転合わせ)
     if (v.revMatchTimer > 0 && v.revMatchQuality !== 'none') {
       this.revMatchBannerEl.classList.remove('hidden', 'perfect', 'rough', 'overrev');
       this.revMatchBannerEl.classList.add(v.revMatchQuality);
       this.revMatchBannerEl.textContent =
         v.revMatchQuality === 'perfect'
-          ? '✨ PERFECT REV MATCH!'
+          ? '✨ 回転合わせ成功！+35pt（ブリッピング）'
           : v.revMatchQuality === 'overrev'
-            ? '⚠ OVER-REV! エンジン負荷!'
-            : '⚡ SHIFT SHOCK（ブリッピング推奨）';
+            ? '⚠ 過回転（オーバーレブ）！エンジン負荷!'
+            : '⚡ シフトショック（クラッチ中に軽く吹かすと滑らか）';
     } else {
       this.revMatchBannerEl.classList.add('hidden');
     }
