@@ -773,6 +773,7 @@ export function buildTutorialStage(templates) {
     getElevation,
     getRoadCorridor,
     getSurface: () => 'asphalt',
+    getWaterDepth: () => 0,
   };
 }
 
@@ -1013,6 +1014,85 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     return 'asphalt';
   };
 
+  // Flooded road crossings (Day 3+ or rainy routes): choose the shallow side or equip Snorkel!
+  const floodedZones = [];
+  if (day >= 3 || route.weather === 'rain') {
+    const floodSpecs =
+      day >= 4 || route.weather === 'rain'
+        ? [
+            { zMid: -Math.round(stageLength * 0.36), halfLen: 17, deepSign: 1 },
+            { zMid: -Math.round(stageLength * 0.72), halfLen: 19, deepSign: -1 },
+          ]
+        : [{ zMid: -Math.round(stageLength * 0.68), halfLen: 17, deepSign: 1 }];
+
+    const shallowMat = new THREE.MeshStandardMaterial({
+      color: '#2c7a8c',
+      roughness: 0.12,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0.68,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const deepMat = new THREE.MeshStandardMaterial({
+      color: '#081e30',
+      roughness: 0.08,
+      metalness: 0.62,
+      transparent: true,
+      opacity: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    });
+    const safePoleMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.35 });
+    const dangerPoleMat = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#b91c1c', emissiveIntensity: 0.45 });
+
+    for (const spec of floodSpecs) {
+      const zMin = spec.zMid - spec.halfLen;
+      const zMax = spec.zMid + spec.halfLen;
+      floodedZones.push({ zMin, zMax, deepSign: spec.deepSign, maxDepth: day >= 4 ? 0.84 : 0.74 });
+
+      for (let z = zMax; z >= zMin; z -= 6) {
+        const cx = getCenterX(z);
+        const y = getElevation(cx, z).y;
+        const fullWater = new THREE.Mesh(new THREE.PlaneGeometry(13.2, 6.4), shallowMat);
+        fullWater.rotation.x = -Math.PI / 2;
+        fullWater.position.set(cx, y + 0.18, z);
+        group.add(fullWater);
+
+        const deepChannel = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 6.4), deepMat);
+        deepChannel.rotation.x = -Math.PI / 2;
+        deepChannel.position.set(cx + spec.deepSign * 2.8, y + 0.21, z);
+        group.add(deepChannel);
+      }
+
+      // Roadside depth marker poles (blue = shallow safe line, red = deep hydrolock hazard)
+      for (const pz of [zMax - 2, spec.zMid, zMin + 2]) {
+        const cx = getCenterX(pz);
+        const y = getElevation(cx, pz).y;
+        const safePole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.8, 8), safePoleMat);
+        safePole.position.set(cx - spec.deepSign * 5.8, y + 0.9, pz);
+        group.add(safePole);
+
+        const dangerPole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.8, 8), dangerPoleMat);
+        dangerPole.position.set(cx + spec.deepSign * 5.8, y + 0.9, pz);
+        group.add(dangerPole);
+      }
+    }
+  }
+
+  const getWaterDepth = (x, z) => {
+    for (const fz of floodedZones) {
+      if (z >= fz.zMin && z <= fz.zMax) {
+        const cx = getCenterX(z);
+        // -1 on shallow shoulder -> +1 on deep side
+        const sideNorm = Math.max(-1, Math.min(1, ((x - cx) * fz.deepSign) / 5.2));
+        const t = (sideNorm + 1) * 0.5; // 0 = shallow (0.24m), 1 = deep (0.74..0.84m)
+        return 0.24 + t * (fz.maxDepth - 0.24);
+      }
+    }
+    return getSurface(x, z) === 'puddle' ? 0.15 : 0;
+  };
+
   // Goal Torii Gate
   const goalZ = -stageLength;
   const goalTorii = toriiTpl.clone(true);
@@ -1031,12 +1111,14 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     enemies,
     crates,
     scavengeZone,
+    floodedZones,
     gateArmPivot: null,
     waypointBeacon,
     goalZ,
     getElevation,
     getRoadCorridor,
     getSurface,
+    getWaterDepth,
   };
 }
 
