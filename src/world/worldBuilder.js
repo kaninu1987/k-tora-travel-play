@@ -1,0 +1,961 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+export async function loadAllAssets() {
+  const gltfLoader = new GLTFLoader();
+  const texLoader = new THREE.TextureLoader();
+
+  const [truckGltf, harukaGltf, enemiesGltf, propsGltf, asphaltTex, groundTex] = await Promise.all([
+    gltfLoader.loadAsync('assets/models/kei_truck.glb'),
+    gltfLoader.loadAsync('assets/models/haruka.glb'),
+    gltfLoader.loadAsync('assets/models/enemies.glb'),
+    gltfLoader.loadAsync('assets/models/props.glb'),
+    texLoader.loadAsync('assets/textures/asphalt_cracked.png'),
+    texLoader.loadAsync('assets/textures/ground_overgrown.png'),
+  ]);
+
+  asphaltTex.colorSpace = THREE.SRGBColorSpace;
+  asphaltTex.wrapS = THREE.RepeatWrapping;
+  asphaltTex.wrapT = THREE.RepeatWrapping;
+
+  groundTex.colorSpace = THREE.SRGBColorSpace;
+  groundTex.wrapS = THREE.RepeatWrapping;
+  groundTex.wrapT = THREE.RepeatWrapping;
+
+  const enableShadows = (obj) => {
+    obj.traverse((c) => {
+      if (c.isMesh) {
+        c.castShadow = true;
+        c.receiveShadow = true;
+      }
+    });
+  };
+  enableShadows(truckGltf.scene);
+  enableShadows(harukaGltf.scene);
+  enableShadows(enemiesGltf.scene);
+  enableShadows(propsGltf.scene);
+
+  const findTop = (scene, name) => {
+    const found = scene.getObjectByName(name);
+    if (!found) throw new Error(`Missing GLB node: ${name}`);
+    return found;
+  };
+
+  return {
+    truckScene: truckGltf.scene,
+    harukaScene: harukaGltf.scene,
+    enemyTemplates: {
+      boar: findTop(enemiesGltf.scene, 'MutantBoar'),
+      raider: findTop(enemiesGltf.scene, 'Raider'),
+      sentry: findTop(enemiesGltf.scene, 'Sentry'),
+    },
+    propTemplates: {
+      ToriiGate: findTop(propsGltf.scene, 'ToriiGate'),
+      UtilityPole: findTop(propsGltf.scene, 'UtilityPole'),
+      KonbiniRuin: findTop(propsGltf.scene, 'KonbiniRuin'),
+      LootCrate: findTop(propsGltf.scene, 'LootCrate'),
+      TrafficCone: findTop(propsGltf.scene, 'TrafficCone'),
+      GateBarrier: findTop(propsGltf.scene, 'GateBarrier'),
+    },
+    asphaltTex,
+    groundTex,
+  };
+}
+
+export function createSkyDome() {
+  const uniforms = {
+    uZenith: { value: new THREE.Color('#1f4870') },
+    uHorizon: { value: new THREE.Color('#f0a875') },
+    uGround: { value: new THREE.Color('#272d26') },
+  };
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms,
+    vertexShader: `
+      varying vec3 vWorldDir;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldDir = normalize(mat3(modelMatrix) * position);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uZenith;
+      uniform vec3 uHorizon;
+      uniform vec3 uGround;
+      varying vec3 vWorldDir;
+      void main() {
+        float h = clamp(vWorldDir.y, -1.0, 1.0);
+        vec3 col = h >= 0.0
+          ? mix(uHorizon, uZenith, pow(max(h, 1e-4), 0.50))
+          : mix(uHorizon, uGround, pow(max(-h, 1e-4), 0.45));
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(320, 24, 16), mat);
+  return { mesh, uniforms };
+}
+
+export function createRainSystem() {
+  const count = 1400;
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 32;
+    positions[i * 3 + 1] = Math.random() * 18;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 32;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({
+    color: '#c8e4ff',
+    size: 0.14,
+    transparent: true,
+    opacity: 0.65,
+    depthWrite: false,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.visible = false;
+  return pts;
+}
+
+const WEATHER_PRESETS = {
+  clear: {
+    zenith: new THREE.Color('#214b74'),
+    horizon: new THREE.Color('#f0a672'),
+    ground: new THREE.Color('#282e26'),
+    fogColor: new THREE.Color('#d9a882'),
+    fogDensity: 0.0052,
+    sunColor: new THREE.Color('#fff0d2'),
+    sunIntensity: 2.7,
+    hemiIntensity: 1.35,
+  },
+  rain: {
+    zenith: new THREE.Color('#1a2430'),
+    horizon: new THREE.Color('#4d5f70'),
+    ground: new THREE.Color('#181f24'),
+    fogColor: new THREE.Color('#475866'),
+    fogDensity: 0.013,
+    sunColor: new THREE.Color('#9db9d4'),
+    sunIntensity: 1.15,
+    hemiIntensity: 0.92,
+  },
+  toxic_fog: {
+    zenith: new THREE.Color('#2a3b1f'),
+    horizon: new THREE.Color('#809e40'),
+    ground: new THREE.Color('#1f2818'),
+    fogColor: new THREE.Color('#77963a'),
+    fogDensity: 0.022,
+    sunColor: new THREE.Color('#c7df75'),
+    sunIntensity: 1.25,
+    hemiIntensity: 1.0,
+  },
+  landslide: {
+    zenith: new THREE.Color('#3b4c5e'),
+    horizon: new THREE.Color('#d29a6b'),
+    ground: new THREE.Color('#322922'),
+    fogColor: new THREE.Color('#bf926c'),
+    fogDensity: 0.0082,
+    sunColor: new THREE.Color('#ffe0b5'),
+    sunIntensity: 2.2,
+    hemiIntensity: 1.2,
+  },
+};
+
+export function applyWeatherAtmosphere(weather, scene, skyUniforms, sunLight, hemiLight, rainPoints) {
+  const p = WEATHER_PRESETS[weather] ?? WEATHER_PRESETS.clear;
+  skyUniforms.uZenith.value.copy(p.zenith);
+  skyUniforms.uHorizon.value.copy(p.horizon);
+  skyUniforms.uGround.value.copy(p.ground);
+  if (scene.fog instanceof THREE.FogExp2) {
+    scene.fog.color.copy(p.fogColor);
+    scene.fog.density = p.fogDensity;
+  }
+  sunLight.color.copy(p.sunColor);
+  sunLight.intensity = p.sunIntensity;
+  hemiLight.intensity = p.hemiIntensity;
+  rainPoints.visible = weather === 'rain';
+}
+
+export function lerpWeatherAtmosphere(weather, dt, scene, skyUniforms, sunLight, hemiLight, rainPoints) {
+  const p = WEATHER_PRESETS[weather] ?? WEATHER_PRESETS.clear;
+  const k = Math.min(1, dt * 1.1);
+  skyUniforms.uZenith.value.lerp(p.zenith, k);
+  skyUniforms.uHorizon.value.lerp(p.horizon, k);
+  skyUniforms.uGround.value.lerp(p.ground, k);
+  if (scene.fog instanceof THREE.FogExp2) {
+    scene.fog.color.lerp(p.fogColor, k);
+    scene.fog.density += (p.fogDensity - scene.fog.density) * k;
+  }
+  sunLight.color.lerp(p.sunColor, k);
+  sunLight.intensity += (p.sunIntensity - sunLight.intensity) * k;
+  hemiLight.intensity += (p.hemiIntensity - hemiLight.intensity) * k;
+  rainPoints.visible = weather === 'rain';
+}
+
+function createContactShadow(radius = 1.4) {
+  const geo = new THREE.PlaneGeometry(radius * 2, radius * 2);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    uniforms: { uOpacity: { value: 0.48 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        float d = length(vUv - 0.5) * 2.0;
+        float alpha = (1.0 - smoothstep(0.15, 1.0, d)) * uOpacity;
+        gl_FragColor = vec4(0.02, 0.03, 0.05, alpha);
+      }
+    `,
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.position.y = 0.03;
+  return m;
+}
+
+/**
+ * Creates a live-updating 3D dashboard instrument cluster texture (Kei Truck analog gauges + warning LEDs).
+ */
+function create3DDashCluster() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+
+  const draw = (v) => {
+    ctx.fillStyle = '#0c1014';
+    ctx.fillRect(0, 0, 512, 192);
+
+    // Subtle bezel border
+    ctx.strokeStyle = '#2c3640';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 504, 184);
+
+    // Helper for analog dial
+    const drawDial = (cx, cy, r, maxVal, val, redStart, label, unit, step) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#141a20';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#475569';
+      ctx.stroke();
+
+      const startAng = Math.PI * 0.75;
+      const sweep = Math.PI * 1.5;
+
+      // Redline arc
+      if (redStart < maxVal) {
+        const rs = startAng + (redStart / maxVal) * sweep;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - 8, rs, startAng + sweep);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+      }
+
+      // Ticks
+      for (let i = 0; i <= maxVal; i += step) {
+        const ang = startAng + (i / maxVal) * sweep;
+        const inner = r - 14;
+        const outer = r - 4;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
+        ctx.lineTo(cx + Math.cos(ang) * outer, cy + Math.sin(ang) * outer);
+        ctx.strokeStyle = i >= redStart ? '#f87171' : '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Label
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 13px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, cx, cy + 28);
+      ctx.font = '11px monospace';
+      ctx.fillText(unit, cx, cy + 42);
+
+      // Needle
+      const clamped = Math.max(0, Math.min(maxVal, val));
+      const needleAng = startAng + (clamped / maxVal) * sweep;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(needleAng) * (r - 12), cy + Math.sin(needleAng) * (r - 12));
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fill();
+      ctx.restore();
+    };
+
+    // Left dial: Tachometer (0..8 x1000 RPM)
+    drawDial(105, 98, 74, 8, v.rpm / 1000, 7, 'TACH', 'x1000', 1);
+
+    // Right dial: Speedometer (0..140 km/h)
+    const kmh = Math.abs(v.speed) * 3.6;
+    drawDial(407, 98, 74, 140, kmh, 140, 'SPEED', 'km/h', 20);
+
+    // Center Gear Digital Readout
+    ctx.fillStyle = '#090d10';
+    ctx.fillRect(212, 24, 88, 72);
+    ctx.strokeStyle = v.gearGrindFlash > 0 ? '#ef4444' : '#f59e0b';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(212, 24, 88, 72);
+
+    const gText = v.gear === -1 ? 'R' : v.gear === 0 ? 'N' : `${v.gear}`;
+    ctx.fillStyle = v.gear === -1 ? '#f87171' : v.gear === 0 ? '#38bdf8' : '#fbbf24';
+    ctx.font = 'bold 48px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(gText, 256, 76);
+
+    // Warning lamps
+    const drawLamp = (x, y, text, active, color) => {
+      ctx.fillStyle = active ? color : '#1e252c';
+      ctx.fillRect(x, y, 42, 22);
+      ctx.fillStyle = active ? '#0b0f13' : '#475569';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(text, x + 21, y + 15);
+    };
+
+    drawLamp(208, 112, 'PKB', v.handbrake, '#ef4444');
+    drawLamp(260, 112, 'ENG', !v.engineOn, '#f59e0b');
+    drawLamp(208, 142, 'CLU', v.clutch >= 0.62, '#38bdf8');
+    drawLamp(260, 142, 'FUEL', v.fuel < 22, '#f97316');
+
+    texture.needsUpdate = true;
+  };
+
+  return { texture, draw };
+}
+
+export function buildTruckRig(templates) {
+  const root = new THREE.Group();
+  root.name = 'PlayerKeiTruck';
+
+  const truckClone = templates.truckScene.clone(true);
+  root.add(truckClone);
+
+  const shadow = createContactShadow(2.15);
+  shadow.scale.set(0.85, 1, 1.32);
+  root.add(shadow);
+
+  // Passenger seat Haruka (left seat in RHD kei truck)
+  const harukaRoot = new THREE.Group();
+  const harukaClone = templates.harukaScene.clone(true);
+  harukaRoot.add(harukaClone);
+  harukaRoot.position.set(-0.38, 0.69, -0.58);
+  root.add(harukaRoot);
+
+  // Live 3D Instrument Cluster mounted on right-side dashboard behind steering wheel
+  const dashCluster = create3DDashCluster();
+  const clusterGeo = new THREE.PlaneGeometry(0.36, 0.135);
+  const clusterMat = new THREE.MeshBasicMaterial({ map: dashCluster.texture });
+  const clusterMesh = new THREE.Mesh(clusterGeo, clusterMat);
+  clusterMesh.position.set(0.32, 1.07, -1.03);
+  clusterMesh.rotation.x = -0.22;
+  root.add(clusterMesh);
+
+  // 3D Handbrake Lever between driver & passenger seats
+  const handbrakePivot = new THREE.Group();
+  handbrakePivot.position.set(0.06, 0.64, -0.52);
+  const hbBar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.014, 0.016, 0.28, 8),
+    new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.55, metalness: 0.4 })
+  );
+  hbBar.position.set(0, 0.13, -0.05);
+  hbBar.rotation.x = -0.45;
+  const hbGrip = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.02, 0.018, 0.09, 8),
+    new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.4 })
+  );
+  hbGrip.position.set(0, 0.24, -0.10);
+  hbGrip.rotation.x = -0.45;
+  handbrakePivot.add(hbBar, hbGrip);
+  root.add(handbrakePivot);
+
+  // Subtle warm cab instrument ambient light
+  const cabLight = new THREE.PointLight('#ffb966', 0.45, 2.2);
+  cabLight.position.set(0.18, 1.24, -0.75);
+  root.add(cabLight);
+
+  const steeringWheel = truckClone.getObjectByName('SteeringWheelPivot') ?? null;
+  const gearShifter = truckClone.getObjectByName('GearShifterPivot') ?? null;
+  const wiperL = truckClone.getObjectByName('WiperLPivot') ?? null;
+  const wiperR = truckClone.getObjectByName('WiperRPivot') ?? null;
+  const wheels = ['WheelFL', 'WheelFR', 'WheelRL', 'WheelRR']
+    .map((n) => truckClone.getObjectByName(n))
+    .filter(Boolean);
+
+  const harukaHead = harukaClone.getObjectByName('HeadPivot') ?? null;
+
+  return {
+    root,
+    steeringWheel,
+    gearShifter,
+    handbrakePivot,
+    wiperL,
+    wiperR,
+    wheels,
+    harukaRoot,
+    harukaHead,
+    updateDashCluster: dashCluster.draw,
+  };
+}
+
+export function buildWeaponViewmodel() {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: '#2b3138', roughness: 0.45, metalness: 0.7 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.7 });
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.52, 10), bodyMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.02, -0.24);
+
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.075, 0.24), bodyMat);
+  receiver.position.set(0, -0.01, -0.02);
+
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.085, 0.22), woodMat);
+  stock.position.set(0, -0.04, 0.16);
+
+  const flashMat = new THREE.MeshBasicMaterial({
+    color: '#ffe07a',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const muzzleFlash = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), flashMat);
+  muzzleFlash.position.set(0, 0.02, -0.52);
+
+  group.add(barrel, receiver, stock, muzzleFlash);
+  group.visible = false;
+  return { group, muzzleFlash };
+}
+
+function createWaypointBeacon() {
+  const beacon = new THREE.Group();
+  const beamGeo = new THREE.CylinderGeometry(0.32, 0.65, 16, 12, 1, true);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: '#fbbf24',
+    transparent: true,
+    opacity: 0.22,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const beam = new THREE.Mesh(beamGeo, beamMat);
+  beam.position.y = 8;
+  beacon.add(beam);
+
+  const diamond = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.75, 0),
+    new THREE.MeshBasicMaterial({ color: '#fde047' })
+  );
+  diamond.name = 'BeaconDiamond';
+  diamond.position.y = 5.4;
+  beacon.add(diamond);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(1.4, 1.9, 24),
+    new THREE.MeshBasicMaterial({
+      color: '#f59e0b',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.65,
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.08;
+  beacon.add(ring);
+
+  return beacon;
+}
+
+/**
+ * Builds a ribbon road mesh following centerX(z) and elevation(z) cleanly.
+ */
+function buildRoadRibbon(zStart, zEnd, step, halfWidth, getCenterX, getY, asphaltTex) {
+  const numRows = Math.ceil(Math.abs(zEnd - zStart) / step) + 1;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let i = 0; i < numRows; i++) {
+    const z = zStart - i * step;
+    const cx = getCenterX(z);
+    const y = getY(z) + 0.02;
+    const vCoord = (i * step) / 6.0;
+
+    positions.push(cx - halfWidth, y, z);
+    uvs.push(0, vCoord);
+    positions.push(cx + halfWidth, y, z);
+    uvs.push(1, vCoord);
+
+    if (i < numRows - 1) {
+      const base = i * 2;
+      indices.push(base, base + 1, base + 2);
+      indices.push(base + 1, base + 3, base + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const tex = asphaltTex.clone();
+  tex.needsUpdate = true;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: 0.86,
+    metalness: 0.05,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function addPaintedLine(group, zStart, zEnd, step, offsetX, width, color, getCenterX, getY, dashed = false) {
+  const mat = new THREE.MeshBasicMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2 });
+  const len = Math.abs(zEnd - zStart);
+  const seg = dashed ? 3.5 : step;
+  for (let d = 0; d < len; d += dashed ? 7.5 : step) {
+    const z0 = zStart - d;
+    const z1 = Math.max(zEnd, z0 - seg);
+    const zm = (z0 + z1) * 0.5;
+    const cx0 = getCenterX(z0) + offsetX;
+    const cx1 = getCenterX(z1) + offsetX;
+    const y0 = getY(z0) + 0.04;
+    const y1 = getY(z1) + 0.04;
+    const dx = cx1 - cx0;
+    const dz = z1 - z0;
+    const dy = y1 - y0;
+    const segLen = Math.hypot(dx, dz, dy);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, segLen), mat);
+    mesh.position.set((cx0 + cx1) * 0.5, (y0 + y1) * 0.5, zm);
+    mesh.rotation.order = 'YXZ';
+    mesh.rotation.y = Math.atan2(-dx, -dz);
+    mesh.rotation.x = -Math.PI / 2 + Math.atan2(dy, Math.hypot(dx, dz));
+    group.add(mesh);
+  }
+}
+
+function addStopLine(group, x, z, y, width, color = '#f8fafc') {
+  const bar = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, 0.65),
+    new THREE.MeshBasicMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2 })
+  );
+  bar.rotation.x = -Math.PI / 2;
+  bar.position.set(x, y + 0.05, z);
+  group.add(bar);
+}
+
+/**
+ * Overhauled Driving School Course (教習所コース):
+ *  - Straightaway launch + 2nd gear shift (0 .. -120)
+ *  - Authentic S-Curve & Crank (-120 .. -245)
+ *  - Real 9.5 deg Hill Start Ramp (-245 .. -340, mid-slope stop at -278, crest at -302)
+ *  - Downhill Engine-Brake descent to Graduation Gate (-340 .. -410)
+ */
+export function buildTutorialStage(templates) {
+  const group = new THREE.Group();
+  const stageLength = 408;
+
+  const getCenterX = (z) => {
+    if (z > -120) return 0;
+    if (z > -245) {
+      const t = (-120 - z) / 125; // 0..1
+      // Smooth S-curve followed by tighter crank bend
+      return Math.sin(t * Math.PI * 2) * 7.2;
+    }
+    return 0;
+  };
+
+  const getElevation = (_x, z) => {
+    // Hill ramp between z=-252 and z=-336, crest at z=-302 (+5.2m -> ~9.5 deg climb!)
+    if (z <= -252 && z >= -302) {
+      const t = (-252 - z) / 50; // 0..1
+      const y = 2.6 * (1 - Math.cos(t * Math.PI));
+      const dyDz = -2.6 * Math.sin(t * Math.PI) * (Math.PI / 50); // negative because z decreases
+      const slopeForward = Math.atan(-dyDz); // positive when climbing toward -Z
+      return { y, slopeForward };
+    }
+    if (z < -302 && z >= -342) {
+      const t = (-302 - z) / 40; // 0..1
+      const y = 2.6 * (1 + Math.cos(t * Math.PI));
+      const dyDz = 2.6 * Math.sin(t * Math.PI) * (Math.PI / 40);
+      const slopeForward = Math.atan(-dyDz); // negative downhill
+      return { y, slopeForward };
+    }
+    return { y: 0, slopeForward: 0 };
+  };
+
+  const getRoadCorridor = (z) => {
+    const cx = getCenterX(z);
+    const halfWidth = z < -115 && z > -248 ? 4.8 : 6.2;
+    return { centerX: cx, halfWidth };
+  };
+
+  // Ground plane
+  const groundTex = templates.groundTex.clone();
+  groundTex.needsUpdate = true;
+  groundTex.repeat.set(36, 90);
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(180, 520),
+    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(0, -0.05, -200);
+  ground.receiveShadow = true;
+  group.add(ground);
+
+  // Road surface ribbon
+  const road = buildRoadRibbon(
+    18,
+    -430,
+    2.5,
+    5.4,
+    getCenterX,
+    (z) => getElevation(0, z).y,
+    templates.asphaltTex
+  );
+  group.add(road);
+
+  // Road markings
+  addPaintedLine(group, 10, -420, 4, -4.6, 0.16, '#e2e8f0', getCenterX, (z) => getElevation(0, z).y);
+  addPaintedLine(group, 10, -420, 4, 4.6, 0.16, '#e2e8f0', getCenterX, (z) => getElevation(0, z).y);
+  addPaintedLine(group, 10, -420, 4, 0, 0.14, '#facc15', getCenterX, (z) => getElevation(0, z).y, true);
+
+  // Hill ramp support embankments (visual realism so the hill looks solid!)
+  const rampWallMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
+  for (let z = -256; z >= -338; z -= 4) {
+    const h = getElevation(0, z).y;
+    if (h < 0.25) continue;
+    for (const side of [-1, 1]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.6, h, 4.2), rampWallMat);
+      wall.position.set(side * 5.6, h * 0.5, z);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      group.add(wall);
+    }
+  }
+
+  // Stop lines at key checkpoints
+  addStopLine(group, 0, -55, 0, 9.2, '#38bdf8');
+  addStopLine(group, 0, -120, 0, 9.2, '#38bdf8');
+  addStopLine(group, 0, -278, getElevation(0, -278).y, 9.2, '#f97316'); // Hill stop line!
+  addStopLine(group, 0, -385, 0, 9.2, '#f8fafc'); // Graduation stop line!
+
+  // Cones lining S-curve & crank
+  const obstacles = [];
+  const coneTpl = templates.propTemplates.TrafficCone;
+  for (let z = -124; z >= -240; z -= 9.5) {
+    const cx = getCenterX(z);
+    for (const side of [-1, 1]) {
+      const ox = cx + side * 4.55;
+      const c = coneTpl.clone(true);
+      c.position.set(ox, 0, z);
+      group.add(c);
+      obstacles.push({ x: ox, z, radius: 0.42, isCone: true, hit: false });
+    }
+  }
+
+  // Decorative utility poles & torii exit
+  const poleTpl = templates.propTemplates.UtilityPole;
+  for (let z = -20; z >= -380; z -= 42) {
+    const cx = getCenterX(z);
+    const pole = poleTpl.clone(true);
+    pole.position.set(cx + 8.5, 0, z);
+    pole.rotation.z = 0.04;
+    group.add(pole);
+  }
+
+  // Graduation Gate Barrier
+  const gateClone = templates.propTemplates.GateBarrier.clone(true);
+  gateClone.position.set(0, 0, -392);
+  group.add(gateClone);
+  const gateArmPivot = gateClone.getObjectByName('GateArmPivot') ?? gateClone.children[0] ?? null;
+
+  // Distant Torii beyond exit gate
+  const torii = templates.propTemplates.ToriiGate.clone(true);
+  torii.position.set(0, 0, -412);
+  torii.scale.setScalar(1.3);
+  group.add(torii);
+
+  const waypointBeacon = createWaypointBeacon();
+  group.add(waypointBeacon);
+
+  return {
+    group,
+    stageLength,
+    roadHalfWidth: 5.4,
+    obstacles,
+    enemies: [],
+    crates: [],
+    scavengeZone: null,
+    gateArmPivot,
+    waypointBeacon,
+    goalZ: -408,
+    getElevation,
+    getRoadCorridor,
+  };
+}
+
+/**
+ * Overhauled 5-Day Post-Apocalyptic Road Trip Stage with real rolling mountain hills,
+ * curves, abandoned konbini scavenge stop, fallen rocks, and Torii Goal Gate!
+ */
+export function buildRoadStage(templates, route, day) {
+  const group = new THREE.Group();
+  const stageLength = route.distance;
+  const seed = day * 1.7 + (route.weather === 'toxic_fog' ? 2.1 : 0.7);
+
+  const getCenterX = (z) => {
+    if (z > -25) return 0;
+    const d = -z;
+    const fade = Math.min(1, d / 40) * Math.min(1, Math.max(0, (stageLength - d) / 45));
+    return (Math.sin(d * 0.014 + seed) * 9.5 + Math.sin(d * 0.0065) * 5.0) * fade;
+  };
+
+  const getElevation = (_x, z) => {
+    const d = Math.max(0, -z);
+    if (d < 25 || d > stageLength - 20) return { y: 0, slopeForward: 0 };
+    const env = Math.min(1, (d - 25) / 35) * Math.min(1, (stageLength - 20 - d) / 35);
+    const freq = 0.019;
+    const amp = route.weather === 'toxic_fog' ? 3.8 : 2.6; // Mountain pass has steeper climbs/descents!
+    const y = (1 - Math.cos((d - 25) * freq)) * amp * env;
+    const dyd = Math.sin((d - 25) * freq) * freq * amp * env;
+    return { y, slopeForward: Math.atan(dyd) };
+  };
+
+  const getRoadCorridor = (z) => ({
+    centerX: getCenterX(z),
+    halfWidth: 7.4,
+  });
+
+  // Terrain ground
+  const groundTex = templates.groundTex.clone();
+  groundTex.needsUpdate = true;
+  groundTex.repeat.set(42, Math.ceil(stageLength / 4));
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(220, stageLength + 160),
+    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.96 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(0, -0.15, -stageLength * 0.5);
+  ground.receiveShadow = true;
+  group.add(ground);
+
+  // Winding undulating highway ribbon
+  const road = buildRoadRibbon(
+    20,
+    -stageLength - 35,
+    3.0,
+    6.4,
+    getCenterX,
+    (z) => getElevation(0, z).y,
+    templates.asphaltTex
+  );
+  group.add(road);
+
+  addPaintedLine(group, 10, -stageLength - 20, 5, -5.5, 0.18, '#e2e8f0', getCenterX, (z) => getElevation(0, z).y);
+  addPaintedLine(group, 10, -stageLength - 20, 5, 5.5, 0.18, '#e2e8f0', getCenterX, (z) => getElevation(0, z).y);
+  addPaintedLine(group, 10, -stageLength - 20, 5, 0, 0.16, '#f59e0b', getCenterX, (z) => getElevation(0, z).y, true);
+
+  // Roadside scenery (utility poles, torii gates on mountain pass, foliage)
+  const poleTpl = templates.propTemplates.UtilityPole;
+  const toriiTpl = templates.propTemplates.ToriiGate;
+  for (let z = -30; z >= -stageLength + 25; z -= 38) {
+    const cx = getCenterX(z);
+    const y = getElevation(cx, z).y;
+    const side = Math.floor(-z / 38) % 2 === 0 ? 1 : -1;
+    const pole = poleTpl.clone(true);
+    pole.position.set(cx + side * 8.6, y, z);
+    pole.rotation.z = side * 0.08;
+    group.add(pole);
+
+    if (route.weather === 'toxic_fog' && Math.abs(z) % 76 < 38) {
+      const t = toriiTpl.clone(true);
+      t.position.set(cx, y, z);
+      t.scale.setScalar(1.35);
+      group.add(t);
+    }
+  }
+
+  // Landslide boulders / road hazards
+  const obstacles = [];
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#6b645c', roughness: 0.92 });
+  const rockCount = route.weather === 'landslide' ? 14 : 5;
+  for (let i = 0; i < rockCount; i++) {
+    const rz = -55 - ((stageLength - 110) * (i + 0.5)) / rockCount;
+    const cx = getCenterX(rz);
+    const rx = cx + (i % 2 === 0 ? -2.7 : 2.7);
+    const ry = getElevation(rx, rz).y;
+    const radius = 0.85 + (i % 3) * 0.25;
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 0), rockMat);
+    rock.position.set(rx, ry + radius * 0.65, rz);
+    rock.rotation.set(i * 0.7, i * 1.1, 0.3);
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    group.add(rock);
+    obstacles.push({ x: rx, z: rz, radius, isCone: false });
+  }
+
+  // Mid-stage abandoned Konbini Scavenge Stop (~55% distance)
+  const scavZ = -Math.round(stageLength * 0.55);
+  const scavCx = getCenterX(scavZ);
+  const scavY = getElevation(scavCx, scavZ).y;
+  const konbini = templates.propTemplates.KonbiniRuin.clone(true);
+  konbini.position.set(scavCx + 12.5, scavY, scavZ);
+  konbini.rotation.y = -Math.PI * 0.5;
+  group.add(konbini);
+
+  const scavengeZone = { x: scavCx + 5.0, z: scavZ, radius: 13.0 };
+
+  // Crates & Enemies around Konbini
+  const crates = [];
+  const crateLootPool = [
+    ['fuel', 'scrap'],
+    ['ammo', 'repair'],
+    ['engine_part', 'medkit'],
+  ];
+  for (let i = 0; i < 3; i++) {
+    const crMesh = templates.propTemplates.LootCrate.clone(true);
+    const crX = scavCx + 8.5 + (i - 1) * 2.8;
+    const crZ = scavZ + (i === 1 ? -4.5 : 3.5);
+    crMesh.position.set(crX, scavY + 0.4, crZ);
+    group.add(crMesh);
+    crates.push({
+      id: `crate_scav_${i}`,
+      mesh: crMesh,
+      collected: false,
+      loot: i === 2 && day >= 2 ? ['rifle_mod', 'engine_part'] : crateLootPool[i],
+      x: crX,
+      z: crZ,
+    });
+  }
+
+  const enemies = [];
+  route.enemyTypes.forEach((kind, idx) => {
+    const tpl = templates.enemyTemplates[kind];
+    if (!tpl) return;
+    const em = tpl.clone(true);
+    const ex = scavCx + 7.5 + (idx - 1) * 3.8;
+    const ez = scavZ - 6.5 - idx * 2.2;
+    em.position.set(ex, scavY, ez);
+    group.add(em);
+    enemies.push({
+      id: `en_scav_${idx}`,
+      kind,
+      mesh: em,
+      hp: kind === 'sentry' ? 75 + day * 10 : kind === 'boar' ? 55 + day * 8 : 60 + day * 8,
+      maxHp: 80,
+      alive: true,
+      speed: kind === 'boar' ? 4.4 : kind === 'raider' ? 2.8 : 0,
+      attackCooldown: 1.0 + idx * 0.3,
+      hitFlash: 0,
+      baseY: scavY,
+    });
+  });
+
+  // Goal Torii Gate
+  const goalZ = -stageLength;
+  const goalTorii = toriiTpl.clone(true);
+  goalTorii.position.set(0, 0, goalZ);
+  goalTorii.scale.setScalar(1.6);
+  group.add(goalTorii);
+
+  const waypointBeacon = createWaypointBeacon();
+  group.add(waypointBeacon);
+
+  return {
+    group,
+    stageLength,
+    roadHalfWidth: 6.4,
+    obstacles,
+    enemies,
+    crates,
+    scavengeZone,
+    gateArmPivot: null,
+    waypointBeacon,
+    goalZ,
+    getElevation,
+    getRoadCorridor,
+  };
+}
+
+export function spawnEncounterActors(stage, templates, kind, truckZ, day, mode) {
+  const baseZ = truckZ - 15;
+  const cx = stage.getRoadCorridor(baseZ).centerX;
+  const elevY = stage.getElevation(cx, baseZ).y;
+
+  if (mode === 'combat') {
+    const kinds =
+      kind === 'boar_herd'
+        ? ['boar', 'boar', 'boar']
+        : kind === 'raider_roadblock'
+          ? ['raider', 'raider', 'sentry']
+          : ['boar', 'sentry'];
+    kinds.forEach((ek, i) => {
+      const tpl = templates.enemyTemplates[ek];
+      if (!tpl) return;
+      const m = tpl.clone(true);
+      m.position.set(cx + (i - 1) * 3.4, elevY, baseZ - i * 2.5);
+      stage.group.add(m);
+      stage.enemies.push({
+        id: `enc_en_${Date.now()}_${i}`,
+        kind: ek,
+        mesh: m,
+        hp: 55 + day * 10,
+        maxHp: 55 + day * 10,
+        alive: true,
+        speed: ek === 'boar' ? 4.6 : ek === 'raider' ? 2.9 : 0,
+        attackCooldown: 0.9 + i * 0.3,
+        hitFlash: 0,
+        baseY: elevY,
+      });
+    });
+
+    const lootTable =
+      kind === 'raider_roadblock'
+        ? [['engine_part', 'scrap'], ['fuel', 'ammo']]
+        : [['fuel', 'medkit']];
+    lootTable.forEach((loot, i) => {
+      const cr = templates.propTemplates.LootCrate.clone(true);
+      const x = cx + (i === 0 ? -2.2 : 2.2);
+      const z = baseZ - 7.5;
+      cr.position.set(x, elevY + 0.4, z);
+      stage.group.add(cr);
+      stage.crates.push({
+        id: `enc_cr_${Date.now()}_${i}`,
+        mesh: cr,
+        collected: false,
+        loot,
+        x,
+        z,
+      });
+    });
+  }
+}

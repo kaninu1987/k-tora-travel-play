@@ -1,0 +1,657 @@
+import { ITEM_CATALOG, getRotatedCells } from '../game/inventorySystem.js';
+
+export const HARUKA_PORTRAIT_MAP = {
+  normal: 'assets/ui/haruka_portrait.png',
+  happy: 'assets/ui/haruka_happy.png',
+  worried: 'assets/ui/haruka_worried.png',
+  surprised: 'assets/ui/haruka_surprised.png',
+  focused: 'assets/ui/haruka_focused.png',
+};
+
+const HARUKA_BADGE_MAP = {
+  normal: '😊',
+  happy: '✨',
+  worried: '💦',
+  surprised: '❗',
+  focused: '🔥',
+};
+
+const H_GATE_POSITIONS = {
+  1: { x: 27, y: 20 },
+  2: { x: 27, y: 90 },
+  3: { x: 72, y: 20 },
+  4: { x: 72, y: 90 },
+  5: { x: 117, y: 20 },
+  0: { x: 72, y: 55 },
+  [-1]: { x: 117, y: 90 },
+};
+
+export class GameUiOverlay {
+  constructor(cb) {
+    this.cb = cb;
+    this.selectedItemId = null;
+    this.previewRotation = 0;
+    this.radioToastTimer = 0;
+
+    this.titleEl = document.getElementById('title-overlay');
+    this.startBtn = document.getElementById('btn-start');
+    this.continueBtn = document.getElementById('btn-continue');
+    this.startRoadtripBtn = document.getElementById('btn-start-roadtrip');
+    this.titleModeRealBtn = document.getElementById('title-mode-real');
+    this.titleModeAssistBtn = document.getElementById('title-mode-assist');
+
+    this.hudTopEl = document.getElementById('hud-top');
+    this.hudDayEl = document.getElementById('hud-day');
+    this.hudDistEl = document.getElementById('hud-dist');
+    this.hudWeatherEl = document.getElementById('hud-weather');
+    this.hudScoreEl = document.getElementById('hud-score');
+    this.modeToggleBtn = document.getElementById('btn-mode-toggle');
+    this.radioBtnEl = document.getElementById('btn-radio');
+    this.radioToastEl = document.getElementById('radio-toast');
+    this.revMatchBannerEl = document.getElementById('revmatch-banner');
+    this.muteBtn = document.getElementById('btn-mute');
+
+    this.driveHudEl = document.getElementById('drive-hud');
+    this.speedEl = document.getElementById('dash-speed');
+    this.rpmValEl = document.getElementById('dash-rpm-val');
+    this.tachArcEl = document.getElementById('tach-arc');
+    this.tachNeedleEl = document.getElementById('tach-needle');
+    this.gearEl = document.getElementById('dash-gear');
+    this.gearBoxEl = document.getElementById('dash-gear-box');
+    this.hGateEl = document.getElementById('h-gate');
+    this.hKnobEl = document.getElementById('h-knob');
+    this.hGearBtns = Array.from(document.querySelectorAll('.h-gear-btn'));
+
+    this.fuelBarEl = document.getElementById('dash-fuel-fill');
+    this.hullBarEl = document.getElementById('dash-hull-fill');
+    this.biteBarEl = document.getElementById('dash-bite-fill');
+    this.clutchBadgeEl = document.getElementById('dash-clutch');
+    this.engbBadgeEl = document.getElementById('dash-engb');
+    this.slipBadgeEl = document.getElementById('dash-slip');
+    this.engineBadgeEl = document.getElementById('vbtn-ignite');
+    this.handbrakeBtnEl = document.getElementById('vbtn-handbrake');
+    this.shiftUpBtnEl = document.getElementById('vbtn-shift-up');
+    this.shiftDownBtnEl = document.getElementById('vbtn-shift-down');
+
+    this.clutchPedalFillEl = document.getElementById('pedal-clutch-fill');
+    this.clutchPedalValEl = document.getElementById('pedal-clutch-val');
+    this.brakePedalFillEl = document.getElementById('pedal-brake-fill');
+    this.brakePedalValEl = document.getElementById('pedal-brake-val');
+    this.gasPedalFillEl = document.getElementById('pedal-gas-fill');
+    this.gasPedalValEl = document.getElementById('pedal-gas-val');
+
+    this.actionPromptEl = document.getElementById('action-prompt');
+    this.dialogueEl = document.getElementById('haruka-box');
+    this.harukaPortraitEl = document.getElementById('haruka-portrait');
+    this.harukaMoodBadgeEl = document.getElementById('haruka-mood-badge');
+    this.dialogueTextEl = document.getElementById('haruka-text');
+    this.dialogueSubEl = document.getElementById('haruka-sub');
+    this.tutorialBtnsEl = document.getElementById('tutorial-btns');
+
+    this.fpsHudEl = document.getElementById('fps-hud');
+    this.hpBarEl = document.getElementById('fps-hp-fill');
+    this.ammoEl = document.getElementById('fps-ammo');
+    this.enemyCountEl = document.getElementById('fps-enemies');
+    this.hitmarkerEl = document.getElementById('fps-hitmarker');
+    this.damageVignetteEl = document.getElementById('damage-vignette');
+    this.toxicVignetteEl = document.getElementById('toxic-vignette');
+
+    this.invModalEl = document.getElementById('inventory-modal');
+    this.routeModalEl = document.getElementById('route-modal');
+    this.encounterModalEl = document.getElementById('encounter-modal');
+    this.endModalEl = document.getElementById('end-modal');
+    this.endTitleEl = document.getElementById('end-title');
+    this.endDescEl = document.getElementById('end-desc');
+
+    this.bindEvents();
+  }
+
+  bindEvents() {
+    this.startBtn.addEventListener('click', () => this.cb.onStartNew(false));
+    this.continueBtn.addEventListener('click', () => this.cb.onContinue());
+    this.startRoadtripBtn.addEventListener('click', () => this.cb.onStartNew(true));
+    this.titleModeRealBtn.addEventListener('click', () => this.cb.onSetMode('real_mt'));
+    this.titleModeAssistBtn.addEventListener('click', () => this.cb.onSetMode('assist_seq'));
+    this.modeToggleBtn.addEventListener('click', () => this.cb.onToggleMode());
+
+    this.muteBtn.addEventListener('click', () => this.cb.onToggleMute());
+    this.radioBtnEl.addEventListener('click', () => this.cb.onCycleRadio());
+    document.getElementById('btn-skip-tut')?.addEventListener('click', () => this.cb.onSkipTutorial());
+    document.getElementById('btn-retry-tut')?.addEventListener('click', () => this.cb.onRetryTutorial());
+    document.getElementById('btn-open-inv')?.addEventListener('click', () => this.cb.onToggleInventory());
+    document.getElementById('btn-close-inv')?.addEventListener('click', () => this.cb.onToggleInventory());
+    document.getElementById('btn-dismount')?.addEventListener('click', () => this.cb.onDismountOrBoard());
+    document.getElementById('btn-fps-board')?.addEventListener('click', () => this.cb.onDismountOrBoard());
+    document.getElementById('btn-fps-inv')?.addEventListener('click', () => this.cb.onToggleInventory());
+    document.getElementById('btn-restart')?.addEventListener('click', () => this.cb.onRestart());
+
+    const bindTap = (el, fn) => {
+      if (!el) return;
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        el.blur?.();
+        fn();
+      });
+    };
+
+    bindTap(this.handbrakeBtnEl, () => this.cb.onToggleHandbrake());
+    bindTap(this.engineBadgeEl, () => this.cb.onVirtualAction('ignite'));
+    bindTap(this.shiftUpBtnEl, () => this.cb.onVirtualAction('shiftUp'));
+    bindTap(this.shiftDownBtnEl, () => this.cb.onVirtualAction('shiftDown'));
+    bindTap(document.getElementById('vbtn-fire'), () => this.cb.onVirtualAction('fire'));
+    document.getElementById('vbtn-reload')?.addEventListener('click', () => this.cb.onVirtualAction('reload'));
+
+    // Steering hold buttons
+    const bindHold = (id, ctrl) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const down = (e) => {
+        e.preventDefault();
+        this.cb.onVirtualControl(ctrl, true);
+      };
+      const up = (e) => {
+        e.preventDefault();
+        this.cb.onVirtualControl(ctrl, false);
+      };
+      el.addEventListener('pointerdown', down);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointerleave', up);
+      el.addEventListener('pointercancel', up);
+    };
+    bindHold('vbtn-left', 'left');
+    bindHold('vbtn-right', 'right');
+
+    // Draggable vertical analog pedals (Clutch, Brake, Gas)
+    const bindAnalogPedal = (id, pedal) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      let activeId = null;
+      const update = (e) => {
+        const rect = el.getBoundingClientRect();
+        const raw = 1 - (e.clientY - rect.top) / Math.max(1, rect.height);
+        this.cb.onAnalogPedal(pedal, Math.max(0, Math.min(1, raw)));
+      };
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        activeId = e.pointerId;
+        el.setPointerCapture?.(e.pointerId);
+        update(e);
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (activeId !== e.pointerId) return;
+        e.preventDefault();
+        update(e);
+      });
+      const release = (e) => {
+        if (activeId !== e.pointerId) return;
+        activeId = null;
+        this.cb.onAnalogPedal(pedal, null);
+      };
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+    };
+    bindAnalogPedal('pedal-clutch', 'clutch');
+    bindAnalogPedal('pedal-brake', 'brake');
+    bindAnalogPedal('pedal-gas', 'gas');
+
+    // Interactive H-Pattern Shifter (click OR drag into any gate slot!)
+    for (const btn of this.hGearBtns) {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const g = Number(btn.dataset.gear);
+        this.cb.onSelectGear(g);
+      });
+    }
+
+    let draggingGate = false;
+    let lastDraggedGear = null;
+    const pickGearFromPointer = (e) => {
+      const rect = this.hGateEl.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      let bestGear = 0;
+      let bestDist = Infinity;
+      for (const [gStr, pos] of Object.entries(H_GATE_POSITIONS)) {
+        const d = Math.hypot(px - pos.x, py - pos.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestGear = Number(gStr);
+        }
+      }
+      if (bestDist < 28 && bestGear !== lastDraggedGear) {
+        lastDraggedGear = bestGear;
+        this.cb.onSelectGear(bestGear);
+      }
+    };
+    this.hGateEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      draggingGate = true;
+      lastDraggedGear = null;
+      this.hGateEl.setPointerCapture?.(e.pointerId);
+      pickGearFromPointer(e);
+    });
+    this.hGateEl.addEventListener('pointermove', (e) => {
+      if (!draggingGate) return;
+      e.preventDefault();
+      pickGearFromPointer(e);
+    });
+    const endGateDrag = () => {
+      draggingGate = false;
+      lastDraggedGear = null;
+    };
+    this.hGateEl.addEventListener('pointerup', endGateDrag);
+    this.hGateEl.addEventListener('pointercancel', endGateDrag);
+
+    // Rotate selected inventory item on R key
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyR' && !this.invModalEl.classList.contains('hidden') && this.selectedItemId) {
+        this.previewRotation = (this.previewRotation + 1) % 4;
+        document.dispatchEvent(new CustomEvent('inv-rerender'));
+      }
+    });
+  }
+
+  setReady(hasSave) {
+    this.startBtn.disabled = false;
+    this.startBtn.textContent = '教習所から始める（MT練習）';
+    this.continueBtn.classList.toggle('hidden', !hasSave);
+  }
+
+  setTransmissionMode(mode) {
+    const isReal = mode === 'real_mt';
+    this.titleModeRealBtn.classList.toggle('active', isReal);
+    this.titleModeAssistBtn.classList.toggle('active', !isReal);
+    this.modeToggleBtn.textContent = isReal ? '⚙ リアルMT' : '⚡ 簡易シーケンシャル';
+    this.modeToggleBtn.className = `hud-btn ${isReal ? 'mode-mt' : 'mode-seq'}`;
+  }
+
+  setMutedIcon(muted) {
+    this.muteBtn.textContent = muted ? '🔇' : '🔊';
+  }
+
+  setDialogue(text, sub = '', mood = 'normal') {
+    this.dialogueTextEl.textContent = text;
+    this.dialogueSubEl.textContent = sub;
+    this.harukaPortraitEl.src = HARUKA_PORTRAIT_MAP[mood] ?? HARUKA_PORTRAIT_MAP.normal;
+    this.harukaMoodBadgeEl.textContent = HARUKA_BADGE_MAP[mood] ?? '😊';
+    this.dialogueEl.className = `mood-${mood}`;
+  }
+
+  showRadioChannel(meta, showToast = true) {
+    this.radioBtnEl.textContent = `📻 ${meta.shortLabel} [R]`;
+    if (showToast) {
+      this.radioToastEl.textContent = `📻 ${meta.fullLabel} — ${meta.subLabel}`;
+      this.radioToastEl.classList.remove('hidden');
+      this.radioToastTimer = 2.6;
+    }
+  }
+
+  tickToast(dt) {
+    if (this.radioToastTimer > 0) {
+      this.radioToastTimer = Math.max(0, this.radioToastTimer - dt);
+      if (this.radioToastTimer <= 0) this.radioToastEl.classList.add('hidden');
+    }
+  }
+
+  updateNavGuide(visible, label, distMeters, relAngleRad) {
+    const navEl = document.getElementById('nav-guide');
+    const arrowEl = document.getElementById('nav-arrow');
+    const labelEl = document.getElementById('nav-label');
+    const distEl = document.getElementById('nav-dist');
+    if (!navEl) return;
+    navEl.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    labelEl.textContent = label;
+    distEl.textContent = `${Math.max(0, Math.round(distMeters))}m`;
+    arrowEl.style.transform = `rotate(${((relAngleRad * 180) / Math.PI).toFixed(1)}deg)`;
+  }
+
+  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false) {
+    this.titleEl.classList.toggle('hidden', screen !== 'title');
+    this.hudTopEl.classList.toggle('hidden', screen !== 'playing');
+    this.dialogueEl.classList.toggle(
+      'hidden',
+      screen !== 'playing' || phase === 'route_select' || inventoryOpen || encounterActive
+    );
+    this.driveHudEl.classList.toggle(
+      'hidden',
+      screen !== 'playing' || (phase !== 'tutorial' && phase !== 'driving') || inventoryOpen || encounterActive
+    );
+    this.tutorialBtnsEl.classList.toggle('hidden', phase !== 'tutorial');
+    this.fpsHudEl.classList.toggle(
+      'hidden',
+      screen !== 'playing' || phase !== 'onfoot' || inventoryOpen || encounterActive
+    );
+    this.invModalEl.classList.toggle('hidden', screen !== 'playing' || !inventoryOpen);
+    this.routeModalEl.classList.toggle('hidden', screen !== 'playing' || phase !== 'route_select');
+    this.encounterModalEl.classList.toggle('hidden', screen !== 'playing' || !encounterActive);
+    this.endModalEl.classList.toggle('hidden', screen !== 'gameover' && screen !== 'victory');
+  }
+
+  renderEncounter(enc) {
+    if (!enc) {
+      this.encounterModalEl.classList.add('hidden');
+      return;
+    }
+    document.getElementById('enc-badge').textContent = enc.badge;
+    document.getElementById('enc-title').textContent = enc.title;
+    document.getElementById('enc-desc').textContent = enc.description;
+    document.getElementById('enc-haruka-portrait').src = HARUKA_PORTRAIT_MAP[enc.harukaMood] ?? HARUKA_PORTRAIT_MAP.surprised;
+    document.getElementById('enc-haruka-line').textContent = `「${enc.harukaLine}」`;
+    const optsEl = document.getElementById('enc-options');
+    optsEl.innerHTML = '';
+    for (const opt of enc.options) {
+      const btn = document.createElement('button');
+      btn.className = `enc-opt-btn opt-${opt.style}`;
+      btn.innerHTML = `<span class="enc-opt-label">${opt.label}</span><span class="enc-opt-hint">${opt.hint}</span>`;
+      btn.addEventListener('click', () => this.cb.onSelectEncounterChoice(opt.id));
+      optsEl.appendChild(btn);
+    }
+    this.encounterModalEl.classList.remove('hidden');
+  }
+
+  renderRouteChoices(day, maxDays, routes) {
+    const title = document.getElementById('route-modal-title');
+    title.textContent =
+      day >= maxDays
+        ? `DAY ${day} — 最終ルート選択（シンヨコハマへ）`
+        : `DAY ${day} / ${maxDays} — 次のルートを選択`;
+    const list = document.getElementById('route-cards');
+    list.innerHTML = '';
+    for (const r of routes) {
+      const card = document.createElement('button');
+      card.className = 'route-card';
+      const stars = '★'.repeat(r.danger) + '☆'.repeat(3 - r.danger);
+      card.innerHTML = `
+        <div class="route-head"><span>${r.name}</span><span>危険度 ${stars}</span></div>
+        <div class="route-sub">${r.subtitle}</div>
+        <div class="route-tags">
+          <span>天候: ${r.weatherLabel}</span>
+          <span>敵: ${r.enemyHint}</span>
+          <span>物資: ${r.lootHint}</span>
+          <span>距離: ${r.distance}m</span>
+        </div>
+      `;
+      card.addEventListener('click', () => this.cb.onSelectRoute(r));
+      list.appendChild(card);
+    }
+  }
+
+  showEndScreen(victory, score, day) {
+    if (victory) {
+      this.endTitleEl.textContent = '希望の港町・シンヨコハマ到達！';
+      this.endDescEl.textContent = `ハルカ「やったね！ボロボロの軽トラでここまで走り抜いたよ！」\n到達日数: ${day}日 / スコア: ${score}`;
+    } else {
+      this.endTitleEl.textContent = '旅の途中で力尽きた…';
+      this.endDescEl.textContent = `ハルカ「大丈夫、またここからやり直そう！」\n到達日数: Day ${day} / スコア: ${score}`;
+    }
+  }
+
+  updateHud(params) {
+    const {
+      phase, day, maxDays, distance, stageLength, weather, score,
+      vehicle: v, combat, scavengeAvailable, nearTruck,
+      enemiesRemaining, cratesRemaining, canDismount, clutchReady, tutorialStep,
+    } = params;
+
+    this.hudDayEl.textContent = phase === 'tutorial' ? '教習所コース' : `DAY ${day} / ${maxDays}`;
+    const remain = Math.max(0, Math.round(stageLength - distance));
+    this.hudDistEl.textContent = phase === 'tutorial' ? `卒業ゲートまで ${remain}m` : `目的地まで ${remain}m`;
+
+    const weatherMap = {
+      clear: '☀ 晴天',
+      rain: '🌧 豪雨・スリップ注意',
+      toxic_fog: '☣ 有毒霧・視界不良',
+      landslide: '🪨 落石注意',
+    };
+    this.hudWeatherEl.textContent = weatherMap[weather] ?? '☀ 晴天';
+    this.hudWeatherEl.classList.toggle('weather-warn', weather === 'toxic_fog' || weather === 'rain');
+    this.hudScoreEl.textContent = `SCORE ${score}`;
+
+    this.toxicVignetteEl.style.opacity = phase === 'driving' && weather === 'toxic_fog' ? '0.82' : '0';
+
+    // Analog SVG Tachometer (0..8000 RPM)
+    const rpmNorm = Math.max(0, Math.min(1, v.rpm / 8000));
+    const dashTotal = 238;
+    this.tachArcEl.style.strokeDashoffset = `${dashTotal * (1 - rpmNorm)}`;
+    this.tachArcEl.style.stroke = v.rpm > 6800 ? '#ef4444' : v.rpm > 5000 ? '#f59e0b' : '#38bdf8';
+
+    // Needle angle: -225 deg (0 RPM) to +45 deg (8000 RPM)
+    const angRad = ((-225 + rpmNorm * 270) * Math.PI) / 180;
+    const nx = 60 + Math.cos(angRad) * 41;
+    const ny = 62 + Math.sin(angRad) * 41;
+    this.tachNeedleEl.setAttribute('x2', nx.toFixed(1));
+    this.tachNeedleEl.setAttribute('y2', ny.toFixed(1));
+    this.rpmValEl.textContent = `${Math.round(v.rpm)}`;
+
+    // Speedometer
+    this.speedEl.textContent = `${Math.round(Math.abs(v.speed) * 3.6)}`;
+
+    // H-Pattern Shifter position & highlight
+    const gearText = v.gear === -1 ? 'R' : v.gear === 0 ? 'N' : `${v.gear}`;
+    this.gearEl.textContent = gearText;
+    this.gearBoxEl.classList.toggle('grind', v.gearGrindFlash > 0);
+    const pos = H_GATE_POSITIONS[v.gear] ?? H_GATE_POSITIONS[0];
+    this.hKnobEl.style.left = `${pos.x}px`;
+    this.hKnobEl.style.top = `${pos.y}px`;
+    for (const btn of this.hGearBtns) {
+      btn.classList.toggle('active', Number(btn.dataset.gear) === v.gear);
+    }
+
+    // 3 Pedals
+    const cPct = Math.round(v.clutch * 100);
+    const bPct = Math.round(v.brake * 100);
+    const gPct = Math.round(v.throttle * 100);
+    this.clutchPedalFillEl.style.height = `${cPct}%`;
+    this.clutchPedalValEl.textContent = `${cPct}%`;
+    this.brakePedalFillEl.style.height = `${bPct}%`;
+    this.brakePedalValEl.textContent = `${bPct}%`;
+    this.gasPedalFillEl.style.height = `${gPct}%`;
+    this.gasPedalValEl.textContent = `${gPct}%`;
+
+    // Status Badges
+    const inBite = v.clutch >= 0.22 && v.clutch <= 0.75;
+    if (v.gearGrindFlash > 0) {
+      this.clutchBadgeEl.textContent = 'ガリッ！クラッチ!';
+      this.clutchBadgeEl.className = 'badge warn';
+    } else if (clutchReady) {
+      this.clutchBadgeEl.textContent = 'クラッチ切 (変速OK)';
+      this.clutchBadgeEl.className = 'badge lit';
+    } else if (inBite) {
+      this.clutchBadgeEl.textContent = '半クラッチ';
+      this.clutchBadgeEl.className = 'badge bite';
+    } else {
+      this.clutchBadgeEl.textContent = '直結';
+      this.clutchBadgeEl.className = 'badge';
+    }
+
+    this.engbBadgeEl.classList.toggle('hidden', v.engineBraking < 0.2);
+    this.slipBadgeEl.classList.toggle('hidden', !v.wheelspin);
+    this.shiftUpBtnEl.classList.toggle('shift-ready', clutchReady);
+    this.shiftDownBtnEl.classList.toggle('shift-ready', clutchReady);
+
+    // Bars
+    this.biteBarEl.style.width = `${Math.round(v.biteLoad * 100)}%`;
+    this.fuelBarEl.style.width = `${Math.max(0, Math.min(100, v.fuel))}%`;
+    this.hullBarEl.style.width = `${Math.max(0, Math.min(100, (v.hull / v.maxHull) * 100))}%`;
+
+    // Rev-Match Banner
+    if (v.revMatchTimer > 0 && v.revMatchQuality !== 'none') {
+      this.revMatchBannerEl.classList.remove('hidden', 'perfect', 'rough', 'overrev');
+      this.revMatchBannerEl.classList.add(v.revMatchQuality);
+      this.revMatchBannerEl.textContent =
+        v.revMatchQuality === 'perfect'
+          ? '✨ PERFECT REV MATCH!'
+          : v.revMatchQuality === 'overrev'
+            ? '⚠ OVER-REV! エンジン負荷!'
+            : '⚡ SHIFT SHOCK（ブリッピング推奨）';
+    } else {
+      this.revMatchBannerEl.classList.add('hidden');
+    }
+
+    // Ignition & Handbrake buttons
+    this.engineBadgeEl.textContent = v.engineOn ? 'ENG ON' : v.stalled ? 'エンスト [F]' : 'OFF [F]';
+    this.engineBadgeEl.classList.toggle('warn', !v.engineOn);
+    this.handbrakeBtnEl.textContent = v.handbrake ? 'サイドB ON' : 'サイドB [B]';
+    this.handbrakeBtnEl.classList.toggle('hb-on', v.handbrake);
+
+    // Contextual action prompt
+    const dismountBtn = document.getElementById('btn-dismount');
+    const isDrive = phase === 'driving' || (phase === 'tutorial' && tutorialStep >= 2);
+    const stopped = Math.abs(v.speed) < 0.7;
+    if (isDrive && canDismount) {
+      this.actionPromptEl.textContent = scavengeAvailable
+        ? '物資・敵反応あり！ [F] 降車して探索'
+        : 'サイドB済：[F] でいつでも降車可能';
+      this.actionPromptEl.classList.remove('hidden');
+      dismountBtn?.classList.remove('hidden');
+    } else if (phase === 'driving' && scavengeAvailable && stopped && !v.handbrake) {
+      this.actionPromptEl.textContent = '探索エリア：[B] サイドブレーキを引いてから [F] 降車';
+      this.actionPromptEl.classList.remove('hidden');
+      dismountBtn?.classList.remove('hidden');
+    } else if (phase === 'onfoot' && nearTruck) {
+      this.actionPromptEl.textContent = '[F] 軽トラに乗車する';
+      this.actionPromptEl.classList.remove('hidden');
+      dismountBtn?.classList.add('hidden');
+    } else {
+      this.actionPromptEl.classList.add('hidden');
+      dismountBtn?.classList.add('hidden');
+    }
+
+    // FPS HUD
+    this.hpBarEl.style.width = `${Math.max(0, Math.min(100, (combat.hp / combat.maxHp) * 100))}%`;
+    this.ammoEl.textContent = combat.reloading > 0 ? 'リロード中...' : `${combat.ammo} / ${combat.reserveAmmo}`;
+    this.enemyCountEl.textContent = `敵: ${enemiesRemaining} / 物資: ${cratesRemaining}`;
+    this.hitmarkerEl.style.opacity = combat.hitMarker > 0 ? '1' : '0';
+    this.damageVignetteEl.style.opacity = `${Math.min(0.65, combat.damageFlash * 1.4)}`;
+  }
+
+  renderInventory(inv, vehicle, combat) {
+    const { cols, rows } = inv.dims;
+    const gridEl = document.getElementById('cargo-grid');
+    const trayEl = document.getElementById('cargo-tray');
+    const infoEl = document.getElementById('cargo-selected-info');
+    const upgEl = document.getElementById('upgrade-list');
+    document.getElementById('cargo-size-label').textContent = `荷台サイズ: ${cols}×${rows}`;
+
+    const cellOwner = new Map();
+    for (const it of inv.items) {
+      if (it.x === null || it.y === null) continue;
+      for (const [dx, dy] of getRotatedCells(it.kind, it.rotation)) {
+        cellOwner.set(`${it.x + dx},${it.y + dy}`, it);
+      }
+    }
+
+    gridEl.style.gridTemplateColumns = `repeat(${cols}, 44px)`;
+    gridEl.innerHTML = '';
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const cell = document.createElement('button');
+        cell.className = 'cargo-cell';
+        const owner = cellOwner.get(`${x},${y}`);
+        if (owner) {
+          const tpl = ITEM_CATALOG[owner.kind];
+          cell.style.background = tpl.color;
+          if (owner.id === this.selectedItemId) cell.classList.add('selected');
+          if (owner.x === x && owner.y === y) cell.textContent = tpl.icon;
+          cell.title = tpl.name;
+        }
+        cell.addEventListener('click', () => {
+          if (this.selectedItemId) {
+            const sel = inv.items.find((i) => i.id === this.selectedItemId);
+            if (sel && owner && owner.id === sel.id) {
+              this.selectedItemId = null;
+            } else if (sel && inv.moveItem(sel.id, x, y, this.previewRotation)) {
+              this.selectedItemId = null;
+            } else if (owner) {
+              this.selectedItemId = owner.id;
+              this.previewRotation = owner.rotation;
+            }
+          } else if (owner) {
+            this.selectedItemId = owner.id;
+            this.previewRotation = owner.rotation;
+          }
+          this.renderInventory(inv, vehicle, combat);
+        });
+        gridEl.appendChild(cell);
+      }
+    }
+
+    trayEl.innerHTML = '';
+    const trayItems = inv.items.filter((i) => i.x === null || i.y === null);
+    if (trayItems.length === 0) {
+      trayEl.innerHTML = '<div style="font-size:11px; color:#64748b;">未収納の荷物はありません</div>';
+    } else {
+      for (const it of trayItems) {
+        const tpl = ITEM_CATALOG[it.kind];
+        const btn = document.createElement('button');
+        btn.className = 'tray-item' + (it.id === this.selectedItemId ? ' selected' : '');
+        btn.style.borderColor = tpl.color;
+        btn.textContent = `${tpl.icon} ${tpl.shortName}`;
+        btn.addEventListener('click', () => {
+          this.selectedItemId = it.id;
+          this.previewRotation = it.rotation;
+          this.renderInventory(inv, vehicle, combat);
+        });
+        trayEl.appendChild(btn);
+      }
+    }
+
+    const sel = inv.items.find((i) => i.id === this.selectedItemId) ?? null;
+    if (sel) {
+      const tpl = ITEM_CATALOG[sel.kind];
+      infoEl.innerHTML = `
+        <div style="font-weight:800; font-size:14px; color:#fde68a;">${tpl.icon} ${tpl.name}</div>
+        <div style="font-size:12px; color:#cbd5e1; margin:4px 0 8px;">${tpl.desc}</div>
+        <div style="display:flex; gap:6px;">
+          <button id="btn-inv-rotate" class="mini-btn">回転 (R)</button>
+          ${tpl.usable ? '<button id="btn-inv-use" class="mini-btn accent">使用する</button>' : ''}
+          <button id="btn-inv-drop" class="mini-btn danger">捨てる</button>
+        </div>
+      `;
+      document.getElementById('btn-inv-rotate')?.addEventListener('click', () => {
+        this.previewRotation = (this.previewRotation + 1) % 4;
+        if (sel.x !== null && sel.y !== null) inv.moveItem(sel.id, sel.x, sel.y, this.previewRotation);
+        this.renderInventory(inv, vehicle, combat);
+      });
+      document.getElementById('btn-inv-use')?.addEventListener('click', () => {
+        this.cb.onUseItem(sel.id);
+        this.selectedItemId = null;
+        this.renderInventory(inv, vehicle, combat);
+      });
+      document.getElementById('btn-inv-drop')?.addEventListener('click', () => {
+        inv.removeItem(sel.id);
+        this.selectedItemId = null;
+        this.renderInventory(inv, vehicle, combat);
+      });
+    } else {
+      infoEl.innerHTML = `<div style="font-size:12px; color:#cbd5e1; line-height:1.5;">荷物をクリック選択 → 荷台マスへ配置・整理できます。<br>燃料: ${Math.round(vehicle.fuel)}% / 車体耐久: ${Math.round(vehicle.hull)}/${vehicle.maxHull} / 体力: ${Math.round(combat.hp)}/${combat.maxHp}</div>`;
+    }
+
+    const upgradeDefs = [
+      { key: 'armor', title: '装甲板プレート', desc: '車体耐久と被ダメ軽減を強化', lv: inv.upgrades.armor, max: 3 },
+      { key: 'engine', title: 'エンジンチューン', desc: '660ccトルク・加速性能を強化', lv: inv.upgrades.engine, max: 3 },
+      { key: 'rack', title: '荷台拡張ラック', desc: '荷台グリッドを拡張 (4×4→5×5→6×5)', lv: inv.upgrades.rack, max: 2 },
+    ];
+    upgEl.innerHTML = '';
+    for (const u of upgradeDefs) {
+      const check = inv.canUpgrade(u.key);
+      const row = document.createElement('div');
+      row.className = 'upgrade-row';
+      row.innerHTML = `
+        <div>
+          <div class="upg-name">${u.title} <span>Lv.${u.lv}/${u.max}</span></div>
+          <div class="upg-desc">${u.desc}</div>
+        </div>
+        <button class="mini-btn ${check.ok ? 'accent' : ''}" ${check.ok ? '' : 'disabled'}>
+          ${check.maxed ? 'MAX' : `強化 (${check.costText})`}
+        </button>
+      `;
+      row.querySelector('button')?.addEventListener('click', () => {
+        this.cb.onUpgradeTruck(u.key);
+        this.renderInventory(inv, vehicle, combat);
+      });
+      upgEl.appendChild(row);
+    }
+  }
+}
