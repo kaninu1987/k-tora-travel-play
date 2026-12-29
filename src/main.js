@@ -360,10 +360,15 @@ class KtoraTravelGame {
     this.transmissionMode = mode;
     this.ui.setTransmissionMode(mode);
     if (this.screen === 'playing') {
+      const touch = this.isTouchLayout();
       this.speakHaruka(
         mode === 'real_mt'
-          ? 'リアルMT（Hパターン）モードに切替！クラッチを踏んで 1〜5・R・0 キーか右下のHゲートで本格シフトを楽しもう！'
-          : '簡易シーケンシャルモードに切替！[E]/[Q]で自動クラッチ変速できるよ。エンブレやギア比の感触はそのまま！',
+          ? touch
+            ? 'リアルMT（Hパターン）モードに切替！左下の「クラッチ」を押さえながら右下のHゲートで本格シフトを楽しもう！'
+            : 'リアルMT（Hパターン）モードに切替！クラッチ [Space] を踏んで 1〜5・R・0 キーか右下のHゲートで本格シフトを楽しもう！'
+          : touch
+            ? '簡易シーケンシャルモードに切替！右下の「▲ UP / ▼ DN」で自動クラッチ変速できるよ！'
+            : '簡易シーケンシャルモードに切替！[E]/[Q] または「▲ UP / ▼ DN」で自動クラッチ変速できるよ！',
         { mood: 'happy', category: 'mode_switch', cooldownSec: 1.5 }
       );
     }
@@ -587,11 +592,12 @@ class KtoraTravelGame {
       this.prevDrivePhase = 'tutorial';
       this.loadTutorialCourse();
       const touch = this.isTouchLayout();
+      const modeName = this.transmissionMode === 'real_mt' ? '本格5MT（Hパターン）' : '簡易シーケンシャル';
       this.speakHaruka(
         touch
-          ? 'おはよう！まずは教習所で軽トラの感覚を掴もう。サイドブレーキが引いてあるから、下の「🔑始動」ボタンをタップしてエンジンをかけてね！'
-          : 'おはよう！まずは教習所で本格5MT軽トラの感覚を掴もう。サイドブレーキが引いてあるから、まずは [F] でエンジン始動！',
-        { sub: touch ? '① 発進・変速 (1/8): 「🔑始動」をタップ' : '① 発進・変速 (1/8): エンジン始動 [F]', mood: 'happy', voice: 'vo_start' }
+          ? `おはよう！${modeName}で教習所からスタートだよ。まずは左下の「🔑 始動」ボタンをタップしてエンジンをかけてね！`
+          : `おはよう！${modeName}で教習所からスタートだよ。サイドブレーキが引いてあるから、まずは「🔑 始動 [F]」でエンジン始動！`,
+        { sub: touch ? '① 発進・変速 (1/8): 左下の「🔑 始動」をタップ' : '① 発進・変速 (1/8): エンジン始動 [F]', mood: 'happy', voice: 'vo_start' }
       );
       this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, false);
     }
@@ -724,16 +730,16 @@ class KtoraTravelGame {
       const msg = seq
         ? touch
           ? 'いい3気筒の音！次は右下の大きな「▲ UP」ボタンをタップして1速に入れてみよう！'
-          : 'いい3気筒の音！次は [E] キーか右下の「UP」で1速に入れてみよう！'
+          : 'いい3気筒の音！次は [E] キーか右下の「▲ UP」で1速に入れてみよう！'
         : touch
-          ? 'いい3気筒の音！次は左ペダル「C」を押さえながら、右下のHゲートで1速に入れてみよう！'
-          : 'いい3気筒の音！次はクラッチ [Space] を踏み込んで、[1]キー（または右下のHゲート）で1速に入れてみよう！';
+          ? 'いい3気筒の音！次は左下の「クラッチ」ペダルを上まで押さえたまま、右下のHゲートで「1」をタップしてみよう！'
+          : 'いい3気筒の音！次はクラッチ [Space] を踏み込んで、[1]キー（または右下のHゲート「1」）で1速に入れてみよう！';
       const sub = seq
         ? touch
-          ? '① 発進・変速 (2/8): 「▲ UP」で1速へ'
-          : '① 発進・変速 (2/8): [E] または UP で1速へ'
+          ? '① 発進・変速 (2/8): 右下の「▲ UP」で1速へ'
+          : '① 発進・変速 (2/8): [E] または「▲ UP」で1速へ'
         : touch
-          ? '① 発進・変速 (2/8): クラッチ C + Hゲートで1速へ'
+          ? '① 発進・変速 (2/8): 「クラッチ」を押さえながらHゲート「1」へ'
           : '① 発進・変速 (2/8): クラッチを踏んで1速へ [Space + 1]';
       this.speakHaruka(msg, { sub, mood: 'happy' });
     } else {
@@ -765,10 +771,13 @@ class KtoraTravelGame {
 
     if (res.grind) {
       this.audio.playGearGrind();
+      const touch = this.isTouchLayout();
       this.speakHaruka(
         targetGear === -1 && this.vehicle.speed > 1.6
           ? 'うわっ！前に走ってる時にリバースは入れられないよ！しっかり止まってから入れてね！'
-          : 'ガリッ！シンクロが弾かれたよ！クラッチ [Space] をしっかり踏み込んでからギアを入れてね！',
+          : touch
+            ? 'ガリッ！シンクロが弾かれたよ！左下の「クラッチ」ペダルを上までしっかり押さえたままギアを入れてね！'
+            : 'ガリッ！シンクロが弾かれたよ！クラッチ [Space] をしっかり踏み込んでからギアを入れてね！',
         { mood: 'surprised', voice: 'vo_grind', category: 'gear_grind', cooldownSec: 3.2 }
       );
       return;
@@ -784,17 +793,17 @@ class KtoraTravelGame {
         const seq = this.transmissionMode === 'assist_seq';
         const msg = seq
           ? touch
-            ? '1速入ったね！下の「🅿サイドB」をタップして解除したら、アクセル「A」を踏んで発進しよう！'
+            ? '1速入ったね！「サイドB ON」ボタンをタップして解除したら、「アクセル」ペダルを上にスライドして発進しよう！'
             : '1速入ったね！サイドブレーキ [B] を解除して、アクセル [W] を踏めば自動で半クラッチ発進するよ！'
           : touch
-            ? '1速入ったね！「🅿サイドB」を解除して、アクセル「A」を踏みながらクラッチ「C」を離すと発進するよ！'
+            ? '1速入ったね！「サイドB ON」ボタンをタップして解除したら、「アクセル」を少し上げつつ「クラッチ」をゆっくり下げて発進しよう！'
             : '1速入ったね！サイドブレーキ [B] を解除して、アクセル [W] を軽く踏みながらクラッチをゆっくり離す（半クラッチ）とスムーズに発進するよ！';
         const sub = seq
           ? touch
-            ? '① 発進・変速 (3/8): 🅿サイドB解除 → アクセルAでCP1へ'
+            ? '① 発進・変速 (3/8): 「サイドB ON」解除 → 「アクセル」でCP1へ'
             : '① 発進・変速 (3/8): サイドB解除 [B] → アクセル [W] でCP1へ'
           : touch
-            ? '① 発進・変速 (3/8): 🅿サイドB解除 → 半クラッチでCP1へ'
+            ? '① 発進・変速 (3/8): 「サイドB ON」解除 → 半クラッチでCP1へ'
             : '① 発進・変速 (3/8): サイドB解除 [B] → 半クラッチで発進 → CP1へ';
         this.speakHaruka(msg, { sub, mood: 'focused' });
       } else if (this.tutorial.step === 3 && targetGear === 2) {

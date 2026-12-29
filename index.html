@@ -863,17 +863,26 @@
     /* Mobile Portrait & Small Screen Responsive Layout (fits 100% inside 360px+!) */
     @media (max-width: 780px) {
       #hud-top {
-        top: max(6px, env(safe-area-inset-top));
+        top: max(4px, env(safe-area-inset-top));
         left: 6px;
         right: 6px;
+        flex-direction: column;
+        align-items: stretch;
         gap: 4px;
       }
-      .hud-group { gap: 4px; }
-      .hud-pill { padding: 3px 6px; font-size: 10px; border-radius: 6px; }
-      .hud-btn { min-height: 28px; padding: 3px 6px; font-size: 10px; border-radius: 6px; }
+      .hud-group {
+        gap: 4px;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+      }
+      .hud-group::-webkit-scrollbar { display: none; }
+      .hud-pill { padding: 3px 6px; font-size: 10px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
+      .hud-btn { min-height: 28px; padding: 3px 7px; font-size: 10px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
 
       #haruka-box {
-        top: max(76px, calc(env(safe-area-inset-top) + 70px));
+        top: max(68px, calc(env(safe-area-inset-top) + 64px));
         left: 6px;
         right: 6px;
         max-width: none;
@@ -942,38 +951,40 @@
         gap: 5px;
         justify-content: space-between;
       }
-      .pedal-track { width: 24px; height: 86px; }
+      .pedal-track { width: 24px; height: 92px; }
       .pedal-lbl { font-size: 9px; }
       .pedal-val { font-size: 9px; }
-      .left-aux { width: 72px; gap: 4px; }
-      .aux-btn { padding: 6px 4px; font-size: 10px; }
+      .left-aux { width: 76px; gap: 5px; }
+      .aux-btn { padding: 7px 4px; font-size: 10px; }
 
       .shifter-deck {
         grid-column: 2;
         grid-row: 2;
-        padding: 6px;
+        padding: 6px 8px;
         gap: 4px;
       }
       .shifter-header { font-size: 10px; }
       #dash-gear { font-size: 15px; }
       #h-gate {
-        width: 120px;
-        height: 86px;
-        transform-origin: center;
+        width: 126px;
+        height: 104px;
       }
-      .h-gear-btn { width: 28px; height: 24px; font-size: 11px; }
+      .h-gear-btn { width: 30px; height: 26px; font-size: 12px; }
+      /* On mobile Real MT mode, hide redundant UP/DN so H-gate never overlaps! */
+      body:not(.mode-assist) .seq-row { display: none; }
       .seq-row { width: 120px; gap: 4px; }
       .seq-btn { padding: 8px 4px; font-size: 12px; }
 
       /* In Assist Sequential mode on mobile, make UP/DN huge and hide H-gate clutter */
       body.mode-assist #h-gate { display: none; }
       body.mode-assist .seq-row {
+        display: grid;
         grid-template-columns: 1fr;
-        width: 92px;
-        gap: 6px;
+        width: 96px;
+        gap: 8px;
       }
       body.mode-assist .seq-btn {
-        padding: 14px 6px;
+        padding: 16px 6px;
         font-size: 14px;
         border-color: var(--gold);
         background: rgba(217, 119, 6, 0.35);
@@ -1107,7 +1118,7 @@
           <div id="pedal-gas-val" class="pedal-val">0%</div>
         </div>
         <div class="left-aux">
-          <button id="vbtn-ignite" class="aux-btn warn">OFF [F]</button>
+          <button id="vbtn-ignite" class="aux-btn warn">🔑 始動 [F]</button>
           <button id="vbtn-handbrake" class="aux-btn hb-on">サイドB ON</button>
           <div class="steer-pair">
             <button id="vbtn-left" class="aux-btn">◀</button>
@@ -1160,24 +1171,24 @@
           <span id="dash-gear">N</span>
         </div>
         <div id="h-gate">
-          <!-- H-pattern groove rails -->
-          <div class="h-slot-line" style="left:24px; top:18px; width:6px; height:74px;"></div>
-          <div class="h-slot-line" style="left:69px; top:18px; width:6px; height:74px;"></div>
-          <div class="h-slot-line" style="left:114px; top:18px; width:6px; height:74px;"></div>
-          <div class="h-slot-line" style="left:24px; top:52px; width:96px; height:6px;"></div>
+          <!-- Responsive H-pattern groove rails -->
+          <div class="h-slot-line" style="left:18%; top:18%; width:5px; height:64%; transform:translateX(-50%);"></div>
+          <div class="h-slot-line" style="left:50%; top:18%; width:5px; height:64%; transform:translateX(-50%);"></div>
+          <div class="h-slot-line" style="left:82%; top:18%; width:5px; height:64%; transform:translateX(-50%);"></div>
+          <div class="h-slot-line" style="left:18%; top:50%; width:64%; height:5px; transform:translateY(-50%);"></div>
 
-          <button class="h-gear-btn" data-gear="1" style="left:27px; top:20px;">1</button>
-          <button class="h-gear-btn" data-gear="3" style="left:72px; top:20px;">3</button>
-          <button class="h-gear-btn" data-gear="5" style="left:117px; top:20px;">5</button>
-          <button class="h-gear-btn active" data-gear="0" style="left:72px; top:55px;">N</button>
-          <button class="h-gear-btn" data-gear="2" style="left:27px; top:90px;">2</button>
-          <button class="h-gear-btn" data-gear="4" style="left:72px; top:90px;">4</button>
-          <button class="h-gear-btn gear-r" data-gear="-1" style="left:117px; top:90px;">R</button>
-          <div id="h-knob" style="left:72px; top:55px;"></div>
+          <button class="h-gear-btn" data-gear="1" style="left:18%; top:18%;">1</button>
+          <button class="h-gear-btn" data-gear="3" style="left:50%; top:18%;">3</button>
+          <button class="h-gear-btn" data-gear="5" style="left:82%; top:18%;">5</button>
+          <button class="h-gear-btn active" data-gear="0" style="left:50%; top:50%;">N</button>
+          <button class="h-gear-btn" data-gear="2" style="left:18%; top:82%;">2</button>
+          <button class="h-gear-btn" data-gear="4" style="left:50%; top:82%;">4</button>
+          <button class="h-gear-btn gear-r" data-gear="-1" style="left:82%; top:82%;">R</button>
+          <div id="h-knob" style="left:50%; top:50%;"></div>
         </div>
         <div class="seq-row">
-          <button id="vbtn-shift-down" class="seq-btn">DN [Q]</button>
-          <button id="vbtn-shift-up" class="seq-btn">UP [E]</button>
+          <button id="vbtn-shift-down" class="seq-btn">▼ DN</button>
+          <button id="vbtn-shift-up" class="seq-btn">▲ UP</button>
         </div>
       </div>
     </div>

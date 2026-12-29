@@ -17,13 +17,13 @@ const HARUKA_BADGE_MAP = {
 };
 
 const H_GATE_POSITIONS = {
-  1: { x: 27, y: 20 },
-  2: { x: 27, y: 90 },
-  3: { x: 72, y: 20 },
-  4: { x: 72, y: 90 },
-  5: { x: 117, y: 20 },
-  0: { x: 72, y: 55 },
-  [-1]: { x: 117, y: 90 },
+  1: { x: 18, y: 18 },
+  2: { x: 18, y: 82 },
+  3: { x: 50, y: 18 },
+  4: { x: 50, y: 82 },
+  5: { x: 82, y: 18 },
+  0: { x: 50, y: 50 },
+  [-1]: { x: 82, y: 82 },
 };
 
 export class GameUiOverlay {
@@ -627,8 +627,8 @@ export class GameUiOverlay {
     this.gearEl.textContent = gearText;
     this.gearBoxEl.classList.toggle('grind', v.gearGrindFlash > 0);
     const pos = H_GATE_POSITIONS[v.gear] ?? H_GATE_POSITIONS[0];
-    this.hKnobEl.style.left = `${pos.x}px`;
-    this.hKnobEl.style.top = `${pos.y}px`;
+    this.hKnobEl.style.left = `${pos.x}%`;
+    this.hKnobEl.style.top = `${pos.y}%`;
     for (const btn of this.hGearBtns) {
       btn.classList.toggle('active', Number(btn.dataset.gear) === v.gear);
     }
@@ -734,10 +734,25 @@ export class GameUiOverlay {
       this.revMatchBannerEl.classList.add('hidden');
     }
 
-    // Ignition & Handbrake buttons
-    this.engineBadgeEl.textContent = v.engineOn ? 'ENG ON' : v.stalled ? 'エンスト [F]' : 'OFF [F]';
+    // Ignition & Handbrake buttons (labels match Haruka's prompts verbatim)
+    const isTouch = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 780);
+    this.engineBadgeEl.textContent = v.engineOn
+      ? 'ENG ON'
+      : v.stalled
+        ? isTouch
+          ? '🔑 再始動'
+          : '🔑 再始動 [F]'
+        : isTouch
+          ? '🔑 始動'
+          : '🔑 始動 [F]';
     this.engineBadgeEl.classList.toggle('warn', !v.engineOn);
-    this.handbrakeBtnEl.textContent = v.handbrake ? 'サイドB ON' : 'サイドB [B]';
+    this.handbrakeBtnEl.textContent = v.handbrake
+      ? isTouch
+        ? 'サイドB ON'
+        : 'サイドB ON [B]'
+      : isTouch
+        ? 'サイドB OFF'
+        : 'サイドB [B]';
     this.handbrakeBtnEl.classList.toggle('hb-on', v.handbrake);
 
     // Contextual action prompt

@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  buildPowerLineNetwork,
+  buildRealisticCedarForest,
+  buildRoadsideGrassAndFerns,
+  buildSculptedValleyTerrain,
+} from './foliageAndTerrain.js';
 import { buildHighDetailKeiTruck } from './keiTruckModel.js';
 import {
   createPhotorealWaterMaterial,
@@ -10,9 +16,8 @@ import {
   augmentTruckCockpit,
   buildDrivingSchoolBuilding,
   buildGuardrailStrip,
-  buildInstancedFoliage,
-  buildMountainBackdrop,
   buildVendingMachine,
+  buildWeatheredBoulder,
   createRoadSign,
 } from './sceneryProps.js';
 
@@ -762,18 +767,10 @@ export function buildTutorialStage(templates) {
     return { centerX: cx, halfWidth };
   };
 
-  // Ground plane
-  const groundTex = templates.groundTex.clone();
-  groundTex.needsUpdate = true;
-  groundTex.repeat.set(36, 90);
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(180, 520),
-    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95 })
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -0.05, -200);
-  ground.receiveShadow = true;
-  group.add(ground);
+  // Continuous 3D sculpted valley terrain (mountain embankments & ridges, flat yard for HQ)
+  const getY = (z) => getElevation(0, z).y;
+  const tutFlatZones = [{ x: -15, z: -18, radius: 14 }];
+  group.add(buildSculptedValleyTerrain(stageLength, 5.8, getCenterX, getY, templates.groundTex, tutFlatZones));
 
   // Road surface ribbon
   const road = buildRoadRibbon(
@@ -782,15 +779,15 @@ export function buildTutorialStage(templates) {
     2.5,
     5.4,
     getCenterX,
-    (z) => getElevation(0, z).y,
+    getY,
     templates.asphaltTex
   );
   group.add(road);
 
   // Road markings
-  addPaintedLine(group, 10, -420, 4, -4.6, 0.16, '#e2e8f0', getCenterX, (z) => getElevation(0, z).y);
-  addPaintedLine(group, 10, -420, 4, 4.6, 0.16, '#e2e8f0', getCenterX, (z) => getElevation(0, z).y);
-  addPaintedLine(group, 10, -420, 4, 0, 0.14, '#facc15', getCenterX, (z) => getElevation(0, z).y, true);
+  addPaintedLine(group, 10, -420, 4, -4.6, 0.16, '#e2e8f0', getCenterX, getY);
+  addPaintedLine(group, 10, -420, 4, 4.6, 0.16, '#e2e8f0', getCenterX, getY);
+  addPaintedLine(group, 10, -420, 4, 0, 0.14, '#facc15', getCenterX, getY, true);
 
   // Hill ramp support embankments (visual realism so the hill looks solid!)
   const rampWallMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
@@ -826,26 +823,31 @@ export function buildTutorialStage(templates) {
     }
   }
 
-  // Decorative utility poles, guardrails, Japanese road signs, HQ building & mountain forest
+  // Utility poles + sagging overhead power lines
   const poleTpl = templates.propTemplates.UtilityPole;
+  const tutPoles = [];
   for (let z = -20; z >= -380; z -= 42) {
     const cx = getCenterX(z);
+    const py = getY(z);
+    const px = cx + 8.2;
     const pole = poleTpl.clone(true);
-    pole.position.set(cx + 8.5, 0, z);
+    pole.position.set(px, py, z);
     pole.rotation.z = 0.04;
     group.add(pole);
+    tutPoles.push({ x: px, y: py, z, side: 1 });
   }
+  group.add(buildPowerLineNetwork(tutPoles));
 
   // Driving School Headquarters building beside the start line
   const hq = buildDrivingSchoolBuilding();
-  hq.position.set(-16.5, 0, -14);
-  hq.rotation.y = Math.PI * 0.42;
+  hq.position.set(-16.5, 0, -16);
+  hq.rotation.y = Math.PI * 0.38;
   group.add(hq);
 
-  // Roadside vending machine near HQ
+  // Roadside illuminated vending machine angled toward oncoming driver
   const vend = buildVendingMachine();
-  vend.position.set(-9.2, 0, -24);
-  vend.rotation.y = Math.PI * 0.5;
+  vend.position.set(-8.6, 0, -22);
+  vend.rotation.y = Math.PI * 0.24;
   group.add(vend);
 
   // Authentic Japanese road signs
@@ -866,13 +868,12 @@ export function buildTutorialStage(templates) {
   group.add(signGrad);
 
   // Continuous metal guardrails along S-curve & Hill Ramp
-  const getY = (z) => getElevation(0, z).y;
   group.add(buildGuardrailStrip(-115, -345, 4.0, -5.65, getCenterX, getY));
   group.add(buildGuardrailStrip(-115, -345, 4.0, 5.65, getCenterX, getY));
 
-  // Instanced Japanese cedar forest & distant mountain backdrop
-  group.add(buildInstancedFoliage(stageLength, getCenterX, getY, 0.85));
-  group.add(buildMountainBackdrop(stageLength));
+  // Realistic branching Japanese cedar forest, distant sprites & roadside grass/ferns
+  group.add(buildRealisticCedarForest(stageLength, 5.8, getCenterX, getY, 0.95, tutFlatZones));
+  group.add(buildRoadsideGrassAndFerns(stageLength, 5.4, getCenterX, getY, 0.9));
 
   // Graduation Gate Barrier
   const gateClone = templates.propTemplates.GateBarrier.clone(true);
@@ -943,24 +944,12 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     halfWidth: 7.4,
   });
 
-  // Terrain ground (PBR normal-mapped overgrown Japanese mountainside)
+  // Continuous 3D sculpted mountain valley terrain (organic embankments & forested valley walls!)
   const pbrSuite = getPbrMaterialSuite();
-  const groundTex = templates.groundTex.clone();
-  groundTex.needsUpdate = true;
-  groundTex.repeat.set(42, Math.ceil(stageLength / 4));
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(220, stageLength + 160),
-    new THREE.MeshStandardMaterial({
-      map: groundTex,
-      normalMap: pbrSuite.terrainNormal,
-      normalScale: new THREE.Vector2(1.4, 1.4),
-      roughness: 0.94,
-    })
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -0.15, -stageLength * 0.5);
-  ground.receiveShadow = true;
-  group.add(ground);
+  const getYRoad = (z) => getElevation(0, z).y;
+  const scavPreviewZ = -Math.round(stageLength * 0.55);
+  const roadFlatZones = [{ x: getCenterX(scavPreviewZ) + 11, z: scavPreviewZ, radius: 16 }];
+  group.add(buildSculptedValleyTerrain(stageLength, 6.8, getCenterX, getYRoad, templates.groundTex, roadFlatZones));
 
   // Winding undulating highway ribbon (glistens with clearcoat wetness in rain!)
   const road = buildRoadRibbon(
@@ -969,42 +958,44 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     3.0,
     6.4,
     getCenterX,
-    (z) => getElevation(0, z).y,
+    getYRoad,
     templates.asphaltTex,
     route.weather === 'rain'
   );
   group.add(road);
 
-  addPaintedLine(group, 10, -stageLength - 20, 5, -5.5, 0.18, '#e2e8f0', getCenterX, (z) => getElevation(0, z).y);
-  addPaintedLine(group, 10, -stageLength - 20, 5, 5.5, 0.18, '#e2e8f0', getCenterX, (z) => getElevation(0, z).y);
-  addPaintedLine(group, 10, -stageLength - 20, 5, 0, 0.16, '#f59e0b', getCenterX, (z) => getElevation(0, z).y, true);
+  addPaintedLine(group, 10, -stageLength - 20, 5, -5.5, 0.18, '#e2e8f0', getCenterX, getYRoad);
+  addPaintedLine(group, 10, -stageLength - 20, 5, 5.5, 0.18, '#e2e8f0', getCenterX, getYRoad);
+  addPaintedLine(group, 10, -stageLength - 20, 5, 0, 0.16, '#f59e0b', getCenterX, getYRoad, true);
 
-  // Roadside scenery (utility poles, torii gates on mountain pass, foliage)
+  // Roadside utility poles + sagging catenary power lines + mountain pass torii gates
   const poleTpl = templates.propTemplates.UtilityPole;
   const toriiTpl = templates.propTemplates.ToriiGate;
-  for (let z = -30; z >= -stageLength + 25; z -= 38) {
+  const roadPoles = [];
+  for (let z = -30; z >= -stageLength + 25; z -= 36) {
     const cx = getCenterX(z);
     const y = getElevation(cx, z).y;
-    const side = Math.floor(-z / 38) % 2 === 0 ? 1 : -1;
+    const px = cx + 8.4;
     const pole = poleTpl.clone(true);
-    pole.position.set(cx + side * 8.6, y, z);
-    pole.rotation.z = side * 0.08;
+    pole.position.set(px, y, z);
+    pole.rotation.z = 0.055;
     group.add(pole);
+    roadPoles.push({ x: px, y, z, side: 1 });
 
-    if (route.weather === 'toxic_fog' && Math.abs(z) % 76 < 38) {
+    if (route.weather === 'toxic_fog' && Math.abs(z) % 72 < 36) {
       const t = toriiTpl.clone(true);
       t.position.set(cx, y, z);
       t.scale.setScalar(1.35);
       group.add(t);
     }
   }
+  group.add(buildPowerLineNetwork(roadPoles));
 
-  // Continuous highway guardrails, Japanese signs, dense cedar forest, and mountain silhouettes
-  const getYRoad = (z) => getElevation(0, z).y;
+  // Continuous highway guardrails, branching cedar forest + distant sprites & roadside ferns/grass
   group.add(buildGuardrailStrip(-15, -stageLength + 12, 5.0, -6.75, getCenterX, getYRoad));
   group.add(buildGuardrailStrip(-15, -stageLength + 12, 5.0, 6.75, getCenterX, getYRoad));
-  group.add(buildInstancedFoliage(stageLength, getCenterX, getYRoad, 1.35));
-  group.add(buildMountainBackdrop(stageLength));
+  group.add(buildRealisticCedarForest(stageLength, 6.8, getCenterX, getYRoad, 1.35, roadFlatZones));
+  group.add(buildRoadsideGrassAndFerns(stageLength, 6.4, getCenterX, getYRoad, 1.25));
 
   const signDest = createRoadSign('YOKOHAMA');
   signDest.position.set(getCenterX(-40) + 7.5, getYRoad(-40), -40);
@@ -1015,9 +1006,8 @@ export function buildRoadStage(templates, route, day, escalation = null) {
   signPass.position.set(getCenterX(passZ) + 7.4, getYRoad(passZ), passZ);
   group.add(signPass);
 
-  // Landslide boulders / road hazards
+  // Sculpted weathered mossy boulders / road hazards
   const obstacles = [];
-  const rockMat = new THREE.MeshStandardMaterial({ color: '#6b645c', roughness: 0.92 });
   const rockCount = Math.max(3, Math.round((route.weather === 'landslide' ? 14 : 5) * rockMult));
   for (let i = 0; i < rockCount; i++) {
     const rz = -55 - ((stageLength - 110) * (i + 0.5)) / rockCount;
@@ -1025,11 +1015,9 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     const rx = cx + (i % 2 === 0 ? -2.7 : 2.7);
     const ry = getElevation(rx, rz).y;
     const radius = 0.85 + (i % 3) * 0.25;
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 0), rockMat);
-    rock.position.set(rx, ry + radius * 0.65, rz);
-    rock.rotation.set(i * 0.7, i * 1.1, 0.3);
-    rock.castShadow = true;
-    rock.receiveShadow = true;
+    const rock = buildWeatheredBoulder(radius, i + day * 7);
+    rock.position.set(rx, ry + radius * 0.56, rz);
+    rock.rotation.set(i * 0.7, i * 1.1, 0.25);
     group.add(rock);
     obstacles.push({ x: rx, z: rz, radius, isCone: false });
   }
