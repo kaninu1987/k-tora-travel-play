@@ -181,10 +181,51 @@ export class GameUiOverlay {
     bindTap(this.engineBadgeEl, () => this.cb.onVirtualAction('ignite'));
     bindTap(this.shiftUpBtnEl, () => this.cb.onVirtualAction('shiftUp'));
     bindTap(this.shiftDownBtnEl, () => this.cb.onVirtualAction('shiftDown'));
+    bindTap(this.actionPromptEl, () => this.cb.onDismountOrBoard());
     bindTap(document.getElementById('vbtn-fire'), () => this.cb.onVirtualAction('fire'));
     document.getElementById('vbtn-reload')?.addEventListener('click', () => this.cb.onVirtualAction('reload'));
 
-    // Steering hold buttons
+    // Smooth Mobile Analog Steering Pad (drag left/right with left thumb, auto-centers on release)
+    const steerPad = document.getElementById('touch-steer-pad');
+    const steerKnob = document.getElementById('touch-steer-knob');
+    if (steerPad) {
+      let steerPointerId = null;
+      const updateSteer = (e) => {
+        const rect = steerPad.getBoundingClientRect();
+        const normX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1; // -1 left .. +1 right
+        const clamped = Math.max(-1, Math.min(1, normX));
+        // Game steer convention: +1 = left, -1 = right
+        this.cb.onAnalogSteer?.(-clamped);
+        if (steerKnob) {
+          steerKnob.style.left = `${50 + clamped * 38}%`;
+          steerKnob.style.transform = `translate(-50%, -50%) rotate(${(clamped * 75).toFixed(0)}deg)`;
+        }
+      };
+      steerPad.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        steerPointerId = e.pointerId;
+        steerPad.setPointerCapture?.(e.pointerId);
+        updateSteer(e);
+      });
+      steerPad.addEventListener('pointermove', (e) => {
+        if (steerPointerId !== e.pointerId) return;
+        e.preventDefault();
+        updateSteer(e);
+      });
+      const releaseSteer = (e) => {
+        if (steerPointerId !== e.pointerId) return;
+        steerPointerId = null;
+        this.cb.onAnalogSteer?.(null);
+        if (steerKnob) {
+          steerKnob.style.left = '50%';
+          steerKnob.style.transform = 'translate(-50%, -50%) rotate(0deg)';
+        }
+      };
+      steerPad.addEventListener('pointerup', releaseSteer);
+      steerPad.addEventListener('pointercancel', releaseSteer);
+    }
+
+    // Steering hold buttons (desktop fallback)
     const bindHold = (id, ctrl) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -204,7 +245,7 @@ export class GameUiOverlay {
     bindHold('vbtn-left', 'left');
     bindHold('vbtn-right', 'right');
 
-    // Draggable vertical analog pedals (Clutch, Brake, Gas)
+    // Draggable vertical analog pedals (Clutch, Brake, Gas + right-hand mobile Assist Brake/Gas)
     const bindAnalogPedal = (id, pedal) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -236,6 +277,8 @@ export class GameUiOverlay {
     bindAnalogPedal('pedal-clutch', 'clutch');
     bindAnalogPedal('pedal-brake', 'brake');
     bindAnalogPedal('pedal-gas', 'gas');
+    bindAnalogPedal('pedal-brake-r', 'brake');
+    bindAnalogPedal('pedal-gas-r', 'gas');
 
     // Interactive H-Pattern Shifter (click OR drag into any gate slot!)
     for (const btn of this.hGearBtns) {
@@ -303,6 +346,8 @@ export class GameUiOverlay {
   setTransmissionMode(mode) {
     const isReal = mode === 'real_mt';
     document.body.classList.toggle('mode-assist', !isReal);
+    const lbl = document.getElementById('shifter-mode-label');
+    if (lbl) lbl.textContent = isReal ? '5MT H-GATE' : 'シーケンシャル';
     this.titleModeRealBtn.classList.toggle('active', isReal);
     this.titleModeAssistBtn.classList.toggle('active', !isReal);
     this.modeToggleBtn.textContent = isReal ? '⚙ リアルMT' : '⚡ 簡易シーケンシャル';
@@ -643,6 +688,10 @@ export class GameUiOverlay {
     this.brakePedalValEl.textContent = `${bPct}%`;
     this.gasPedalFillEl.style.height = `${gPct}%`;
     this.gasPedalValEl.textContent = `${gPct}%`;
+    const brR = document.getElementById('pedal-brake-fill-r');
+    const gsR = document.getElementById('pedal-gas-fill-r');
+    if (brR) brR.style.height = `${bPct}%`;
+    if (gsR) gsR.style.height = `${gPct}%`;
 
     // Status Badges & Bite-zone pedal glow
     const inBite = v.clutch >= 0.22 && v.clutch <= 0.75;
@@ -755,22 +804,28 @@ export class GameUiOverlay {
         : 'サイドB [B]';
     this.handbrakeBtnEl.classList.toggle('hb-on', v.handbrake);
 
-    // Contextual action prompt
+    // Contextual action prompt (directly tappable button on mobile & desktop!)
     const dismountBtn = document.getElementById('btn-dismount');
     const isDrive = phase === 'driving' || (phase === 'tutorial' && tutorialStep >= 2);
     const stopped = Math.abs(v.speed) < 0.7;
     if (isDrive && canDismount) {
       this.actionPromptEl.textContent = scavengeAvailable
-        ? '物資・敵反応あり！ [F] 降車して探索'
-        : 'サイドB済：[F] でいつでも降車可能';
+        ? isTouch
+          ? '🚪 タップして降車・探索！'
+          : '🚪 物資・敵反応あり！ [F] またはクリックで降車'
+        : isTouch
+          ? '🚪 タップして軽トラから降りる'
+          : '🚪 サイドB済：[F] またはクリックで降車';
       this.actionPromptEl.classList.remove('hidden');
       dismountBtn?.classList.remove('hidden');
     } else if (phase === 'driving' && scavengeAvailable && stopped && !v.handbrake) {
-      this.actionPromptEl.textContent = '探索エリア：[B] サイドブレーキを引いてから [F] 降車';
+      this.actionPromptEl.textContent = isTouch
+        ? '探索エリア：左下の「サイドB」をONにして降車'
+        : '探索エリア：[B] サイドブレーキを引いてから [F] 降車';
       this.actionPromptEl.classList.remove('hidden');
       dismountBtn?.classList.remove('hidden');
     } else if (phase === 'onfoot' && nearTruck) {
-      this.actionPromptEl.textContent = '[F] 軽トラに乗車する';
+      this.actionPromptEl.textContent = isTouch ? '🚗 タップして軽トラに乗車' : '🚗 [F] またはクリックで乗車';
       this.actionPromptEl.classList.remove('hidden');
       dismountBtn?.classList.add('hidden');
     } else {

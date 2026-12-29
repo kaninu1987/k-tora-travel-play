@@ -904,13 +904,17 @@
       #nav-dist { font-size: 11px; }
 
       #action-prompt {
-        bottom: 252px;
-        font-size: 11px;
-        padding: 5px 12px;
+        bottom: 266px;
+        font-size: 12px;
+        padding: 8px 16px;
         white-space: nowrap;
+        pointer-events: auto;
+        cursor: pointer;
+        border: 2px solid var(--gold);
+        box-shadow: 0 4px 18px rgba(245, 158, 11, 0.45);
       }
 
-      /* 2-row Mobile Cockpit Grid: Top = Slim Telemetry Strip, Bottom = Left Pedals/Steer + Right Shifter */
+      /* 2-row Mobile Cockpit Grid */
       #drive-hud {
         left: 6px;
         right: 6px;
@@ -950,12 +954,67 @@
         padding: 6px;
         gap: 5px;
         justify-content: space-between;
+        flex-wrap: wrap;
       }
-      .pedal-track { width: 24px; height: 92px; }
+      .pedal-track { width: 26px; height: 92px; }
       .pedal-lbl { font-size: 9px; }
       .pedal-val { font-size: 9px; }
       .left-aux { width: 76px; gap: 5px; }
       .aux-btn { padding: 7px 4px; font-size: 10px; }
+      /* Replace tiny arrow buttons with smooth analog steering pad on mobile */
+      .steer-pair { display: none; }
+
+      /* Mobile Analog Steering Slider Pad */
+      .touch-steer-wrap {
+        display: flex !important;
+        flex-direction: column;
+        width: 100%;
+        gap: 3px;
+        order: -1;
+      }
+      .touch-steer-pad {
+        position: relative;
+        width: 100%;
+        height: 44px;
+        border-radius: 22px;
+        background: linear-gradient(90deg, rgba(56,189,248,0.18), rgba(15,23,42,0.92) 50%, rgba(56,189,248,0.18));
+        border: 1.5px solid rgba(148,163,184,0.45);
+        touch-action: none;
+        overflow: hidden;
+      }
+      .touch-steer-center {
+        position: absolute;
+        left: 50%;
+        top: 6px;
+        bottom: 6px;
+        width: 2px;
+        background: rgba(148,163,184,0.4);
+        transform: translateX(-50%);
+        pointer-events: none;
+      }
+      .touch-steer-knob {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        background: radial-gradient(circle at 35% 30%, #38bdf8, #0284c7);
+        border: 2px solid #e0f2fe;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.65);
+        display: grid;
+        place-items: center;
+        font-size: 14px;
+        pointer-events: none;
+      }
+      .touch-steer-lbl {
+        display: flex;
+        justify-content: space-between;
+        font-size: 9px;
+        color: #94a3b8;
+        padding: 0 6px;
+      }
 
       .shifter-deck {
         grid-column: 2;
@@ -975,17 +1034,70 @@
       .seq-row { width: 120px; gap: 4px; }
       .seq-btn { padding: 8px 4px; font-size: 12px; }
 
-      /* In Assist Sequential mode on mobile, make UP/DN huge and hide H-gate clutter */
-      body.mode-assist #h-gate { display: none; }
-      body.mode-assist .seq-row {
+      /* Mobile Assist Sequential Mode:
+         LEFT HAND = Big Analog Steering + Ignition/Handbrake
+         RIGHT HAND = Brake/Gas Pedals + UP (top) / DN (bottom) */
+      body.mode-assist #drive-hud {
+        grid-template-columns: 1.15fr 1fr;
+      }
+      body.mode-assist .pedal-col-clutch { display: none; }
+      body.mode-assist .pedal-deck {
         display: grid;
         grid-template-columns: 1fr;
-        width: 96px;
+        gap: 6px;
+        align-content: space-between;
+      }
+      body.mode-assist .pedal-deck .pedal-col-brake,
+      body.mode-assist .pedal-deck .pedal-col-gas {
+        display: none;
+      }
+      body.mode-assist .left-aux {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      body.mode-assist .touch-steer-pad {
+        height: 54px;
+        border-radius: 27px;
+      }
+      body.mode-assist .touch-steer-knob {
+        width: 44px;
+        height: 44px;
+      }
+      body.mode-assist #h-gate { display: none; }
+      body.mode-assist .shifter-deck {
+        display: grid;
+        grid-template-columns: auto auto 1fr;
+        grid-template-rows: auto 1fr;
+        gap: 5px 6px;
+        align-items: end;
+      }
+      body.mode-assist .shifter-header {
+        grid-column: 1 / -1;
+        grid-row: 1;
+      }
+      body.mode-assist .assist-right-pedals {
+        display: flex !important;
+        gap: 6px;
+        align-items: flex-end;
+      }
+      body.mode-assist .assist-right-pedals .pedal-track {
+        width: 32px;
+        height: 98px;
+      }
+      body.mode-assist .seq-row {
+        display: flex;
+        flex-direction: column;
+        width: 68px;
         gap: 8px;
       }
+      /* Intuitive vertical order: UP on TOP, DN on BOTTOM! */
+      body.mode-assist #vbtn-shift-up { order: 1; }
+      body.mode-assist #vbtn-shift-down { order: 2; }
       body.mode-assist .seq-btn {
-        padding: 16px 6px;
-        font-size: 14px;
+        padding: 15px 4px;
+        font-size: 13px;
         border-color: var(--gold);
         background: rgba(217, 119, 6, 0.35);
       }
@@ -998,6 +1110,9 @@
         gap: 6px;
       }
     }
+    .touch-steer-wrap { display: none; }
+    .assist-right-pedals { display: none; }
+    #action-prompt { pointer-events: auto; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -1089,13 +1204,20 @@
       </div>
     </div>
 
-    <div id="action-prompt" class="hidden"></div>
+    <button id="action-prompt" class="hidden" type="button"></button>
 
     <!-- Driving HUD -->
     <div id="drive-hud" class="hidden">
-      <!-- Left: 3-Pedal Telemetry & Aux -->
+      <!-- Left: Analog Steering Pad (mobile) + 3-Pedal Telemetry & Aux -->
       <div class="pedal-deck">
-        <div class="pedal-col">
+        <div class="touch-steer-wrap">
+          <div id="touch-steer-pad" class="touch-steer-pad">
+            <div class="touch-steer-center"></div>
+            <div id="touch-steer-knob" class="touch-steer-knob">🛞</div>
+          </div>
+          <div class="touch-steer-lbl"><span>◀ 左</span><span>ステアリング（左右スライド）</span><span>右 ▶</span></div>
+        </div>
+        <div class="pedal-col pedal-col-clutch">
           <div id="pedal-clutch" class="pedal-track" title="ドラッグ or Space / C / ホイールで操作">
             <div class="pedal-bite-band" title="半クラッチ帯"></div>
             <div id="pedal-clutch-fill" class="pedal-fill"></div>
@@ -1103,14 +1225,14 @@
           <div class="pedal-lbl">クラッチ</div>
           <div id="pedal-clutch-val" class="pedal-val">0%</div>
         </div>
-        <div class="pedal-col">
+        <div class="pedal-col pedal-col-brake">
           <div id="pedal-brake" class="pedal-track">
             <div id="pedal-brake-fill" class="pedal-fill"></div>
           </div>
           <div class="pedal-lbl">ブレーキ</div>
           <div id="pedal-brake-val" class="pedal-val">0%</div>
         </div>
-        <div class="pedal-col">
+        <div class="pedal-col pedal-col-gas">
           <div id="pedal-gas" class="pedal-track">
             <div id="pedal-gas-fill" class="pedal-fill"></div>
           </div>
@@ -1164,11 +1286,25 @@
         </div>
       </div>
 
-      <!-- Right: Interactive H-Pattern Shifter -->
+      <!-- Right: Interactive H-Pattern Shifter + Mobile Assist Brake/Gas Pedals -->
       <div id="dash-gear-box" class="shifter-deck">
         <div class="shifter-header">
-          <span>5MT H-GATE</span>
+          <span id="shifter-mode-label">5MT H-GATE</span>
           <span id="dash-gear">N</span>
+        </div>
+        <div class="assist-right-pedals">
+          <div class="pedal-col">
+            <div id="pedal-brake-r" class="pedal-track">
+              <div id="pedal-brake-fill-r" class="pedal-fill"></div>
+            </div>
+            <div class="pedal-lbl">ブレーキ</div>
+          </div>
+          <div class="pedal-col">
+            <div id="pedal-gas-r" class="pedal-track">
+              <div id="pedal-gas-fill-r" class="pedal-fill"></div>
+            </div>
+            <div class="pedal-lbl">アクセル</div>
+          </div>
         </div>
         <div id="h-gate">
           <!-- Responsive H-pattern groove rails -->

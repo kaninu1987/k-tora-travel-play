@@ -132,25 +132,35 @@ export function createSkyDome() {
 }
 
 export function createRainSystem() {
-  const count = 1400;
-  const positions = new Float32Array(count * 3);
+  const count = 1800;
+  const positions = new Float32Array(count * 2 * 3);
+  const streakLen = 0.82;
+  const windTiltX = -0.14;
   for (let i = 0; i < count; i++) {
-    positions[i * 3] = (Math.random() - 0.5) * 32;
-    positions[i * 3 + 1] = Math.random() * 18;
-    positions[i * 3 + 2] = (Math.random() - 0.5) * 32;
+    const x = (Math.random() - 0.5) * 34;
+    const y = Math.random() * 18;
+    const z = (Math.random() - 0.5) * 34;
+    const base = i * 6;
+    positions[base] = x;
+    positions[base + 1] = y;
+    positions[base + 2] = z;
+    positions[base + 3] = x + windTiltX;
+    positions[base + 4] = y - streakLen;
+    positions[base + 5] = z;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const mat = new THREE.PointsMaterial({
-    color: '#c8e4ff',
-    size: 0.14,
+  const mat = new THREE.LineBasicMaterial({
+    color: '#d8ecff',
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.42,
     depthWrite: false,
   });
-  const pts = new THREE.Points(geo, mat);
-  pts.visible = false;
-  return pts;
+  const lines = new THREE.LineSegments(geo, mat);
+  lines.visible = false;
+  lines.frustumCulled = false;
+  lines.userData = { streakLen, windTiltX };
+  return lines;
 }
 
 const WEATHER_PRESETS = {
@@ -763,7 +773,8 @@ export function buildTutorialStage(templates) {
 
   const getRoadCorridor = (z) => {
     const cx = getCenterX(z);
-    const halfWidth = z < -115 && z > -248 ? 4.8 : 6.2;
+    // Guardrails sit at ±5.65m and truck half-width is ~0.78m -> keep center inside ±4.65m!
+    const halfWidth = z <= -114 && z >= -347 ? 4.65 : 5.2;
     return { centerX: cx, halfWidth };
   };
 

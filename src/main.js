@@ -231,6 +231,7 @@ class KtoraTravelGame {
     this.keys = new Set();
     this.virtualInputs = {};
     this.analogPedals = { clutch: null, brake: null, gas: null };
+    this.analogSteer = null;
     this.prevGamepadShiftUp = false;
     this.prevGamepadShiftDown = false;
     this.pointerDragging = false;
@@ -280,6 +281,10 @@ class KtoraTravelGame {
         this.audio.unlockAndStartBgm();
         this.analogPedals[pedal] = value;
         if (pedal === 'clutch') this.wheelClutchTarget = null;
+      },
+      onAnalogSteer: (value) => {
+        this.audio.unlockAndStartBgm();
+        this.analogSteer = value;
       },
       onSelectGear: (gear) => {
         this.audio.unlockAndStartBgm();
@@ -684,11 +689,17 @@ class KtoraTravelGame {
     this.vehicle.handbrake = !this.vehicle.handbrake;
     this.audio.playHandbrakeRatchet(this.vehicle.handbrake);
     if (this.vehicle.handbrake && Math.abs(this.vehicle.speed) < 0.7 && this.phase === 'driving') {
-      this.speakHaruka('サイドブレーキON！このまま [F] で降りて探索できるよ！', {
-        mood: 'normal',
-        category: 'hb_tip',
-        cooldownSec: 22,
-      });
+      const touch = this.isTouchLayout();
+      this.speakHaruka(
+        touch
+          ? 'サイドブレーキON！画面中央の「🚪 タップして降車」ボタンを押すと降りて探索できるよ！'
+          : 'サイドブレーキON！このまま [F]（または画面の降車ボタン）で降りて探索できるよ！',
+        {
+          mood: 'normal',
+          category: 'hb_tip',
+          cooldownSec: 22,
+        }
+      );
     }
   }
 
@@ -1560,8 +1571,9 @@ class KtoraTravelGame {
 
     const steerL = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.virtualInputs.left ? 1 : 0;
     const steerR = this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.virtualInputs.right ? 1 : 0;
-    const targetSteer = Math.max(-1, Math.min(1, steerL - steerR + gp.steer));
-    const steer = v.steer + (targetSteer - v.steer) * Math.min(1, dt * 9.5);
+    const touchSteer = this.analogSteer !== null ? this.analogSteer : 0;
+    const targetSteer = Math.max(-1, Math.min(1, steerL - steerR + gp.steer + touchSteer));
+    const steer = v.steer + (targetSteer - v.steer) * Math.min(1, dt * 11.5);
 
     // 2. Sample terrain elevation, slope, surface & flooded water depth
     const elev = this.stage ? this.stage.getElevation(v.x, v.z) : { y: 0, slopeForward: 0 };
@@ -1759,15 +1771,19 @@ class KtoraTravelGame {
     v.terrainPitch += (targetTerrainPitch - v.terrainPitch) * Math.min(1, dt * 10);
     v.pitch = v.terrainPitch + v.suspensionSquat;
 
-    const corridor = this.stage ? this.stage.getRoadCorridor(v.z) : { centerX: 0, halfWidth: 6.2 };
+    const corridor = this.stage ? this.stage.getRoadCorridor(v.z) : { centerX: 0, halfWidth: 5.2 };
     const minX = corridor.centerX - corridor.halfWidth;
     const maxX = corridor.centerX + corridor.halfWidth;
     if (v.x < minX) {
       v.x = minX;
-      v.speed *= 0.85;
+      v.lateralVel = Math.max(0, v.lateralVel);
+      if (Math.abs(v.speed) > 2.0) v.shakeTimer = Math.max(v.shakeTimer, 0.08);
+      v.speed *= 0.88;
     } else if (v.x > maxX) {
       v.x = maxX;
-      v.speed *= 0.85;
+      v.lateralVel = Math.min(0, v.lateralVel);
+      if (Math.abs(v.speed) > 2.0) v.shakeTimer = Math.max(v.shakeTimer, 0.08);
+      v.speed *= 0.88;
     }
     if (v.z > 8) {
       v.z = 8;
@@ -2235,10 +2251,22 @@ class KtoraTravelGame {
     const fy = this.phase === 'onfoot' ? 0 : this.vehicle.y;
     const fz = this.phase === 'onfoot' ? this.combat.z : this.vehicle.z;
     this.rainPoints.position.set(fx, fy, fz - 6);
-    for (let i = 0; i < pos.count; i++) {
-      let y = pos.getY(i) - 28 * dt;
-      if (y < 0) y = 18;
+    const streakLen = this.rainPoints.userData?.streakLen ?? 0.82;
+    const windTiltX = this.rainPoints.userData?.windTiltX ?? -0.14;
+    const dropY = 34 * dt;
+    const driftX = -5.5 * dt;
+    for (let i = 0; i < pos.count; i += 2) {
+      let x = pos.getX(i) + driftX;
+      let y = pos.getY(i) - dropY;
+      if (y < 0) {
+        y = 18;
+        x = (Math.random() - 0.5) * 34;
+      }
+      if (x < -17) x += 34;
+      pos.setX(i, x);
       pos.setY(i, y);
+      pos.setX(i + 1, x + windTiltX);
+      pos.setY(i + 1, y - streakLen);
     }
     pos.needsUpdate = true;
   }
