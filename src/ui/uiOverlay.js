@@ -617,7 +617,18 @@ export class GameUiOverlay {
     }
 
     if (this.surfaceBadgeEl) {
-      if (v.surface === 'dirt') {
+      const wDepth = v.waterDepth || 0;
+      if (wDepth >= 0.2) {
+        const cm = Math.round(wDepth * 100);
+        const limitCm = params.hasSnorkel ? 95 : 50;
+        if ((v.waterIntakeLevel || 0) > 0.1) {
+          this.surfaceBadgeEl.textContent = `🌊 吸気浸水 ${cm}cm (${Math.round(v.waterIntakeLevel * 100)}%)`;
+          this.surfaceBadgeEl.className = 'badge warn';
+        } else {
+          this.surfaceBadgeEl.textContent = `🌊 冠水 ${cm}cm / 限界${limitCm}cm`;
+          this.surfaceBadgeEl.className = 'badge slope-dn';
+        }
+      } else if (v.surface === 'dirt') {
         this.surfaceBadgeEl.textContent = '🏜 ダート';
         this.surfaceBadgeEl.className = 'badge slope-up';
       } else if (v.surface === 'puddle') {
@@ -796,6 +807,7 @@ export class GameUiOverlay {
       { key: 'armor', title: '装甲板プレート', desc: '車体耐久と被ダメ軽減を強化', lv: inv.upgrades.armor, max: 3 },
       { key: 'engine', title: 'エンジンチューン', desc: '660ccトルク・加速性能を強化', lv: inv.upgrades.engine, max: 3 },
       { key: 'rack', title: '荷台拡張ラック', desc: '荷台グリッドを拡張 (4×4→5×5→6×5)', lv: inv.upgrades.rack, max: 2 },
+      { key: 'snorkel', title: '🤿 シュノーケル吸気管', desc: '吸気限界 50cm→95cm（深い冠水でも水没しない）', lv: inv.upgrades.snorkel || 0, max: 1 },
     ];
     upgEl.innerHTML = '';
     for (const u of upgradeDefs) {

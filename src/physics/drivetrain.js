@@ -134,6 +134,7 @@ export function stepVehiclePhysics(v, inputs, dt) {
   const events = {
     stalledNow: false,
     fuelDepletedNow: false,
+    hydrolockedNow: false,
     revMatchEvent: 'none',
     overRevDamage: 0,
     handbrakeBiteDetected: false,
@@ -180,6 +181,28 @@ export function stepVehiclePhysics(v, inputs, dt) {
   v.fourWheelDrive = is4WD;
   v.surface = surface;
 
+  // Water wading & engine air-intake hydrolock (MudRunner-style flooded crossing)
+  const waterDepth = Math.max(0, Number(inputs.waterDepth) || 0);
+  const hasSnorkel = Boolean(inputs.hasSnorkel);
+  const safeIntakeDepth = hasSnorkel ? 0.95 : 0.50;
+  v.waterDepth = waterDepth;
+  if (waterDepth > safeIntakeDepth && v.engineOn) {
+    const excess = waterDepth - safeIntakeDepth;
+    const bowWaveFactor = 1.0 + Math.abs(v.speed) * 0.28;
+    v.waterIntakeLevel = Math.min(1.0, (v.waterIntakeLevel || 0) + excess * 1.45 * bowWaveFactor * dt);
+    if (v.waterIntakeLevel >= 1.0) {
+      v.engineOn = false;
+      v.stalled = true;
+      v.rpm = 0;
+      v.hull = Math.max(1, v.hull - 14);
+      v.shakeTimer = 0.55;
+      v.waterIntakeLevel = 0.6;
+      events.hydrolockedNow = true;
+    }
+  } else {
+    v.waterIntakeLevel = Math.max(0, (v.waterIntakeLevel || 0) - 0.55 * dt);
+  }
+
   // Fuel consumption (4WD adds realistic +16% drivetrain friction fuel burn)
   if (v.engineOn && inputs.consumeFuel) {
     const rpmFactor = 0.22 + (v.rpm / 6500) * 0.45 + v.throttle * 0.48;
@@ -193,11 +216,11 @@ export function stepVehiclePhysics(v, inputs, dt) {
   }
 
   const isRain = inputs.weather === 'rain';
-  const surfaceGrip = surface === 'puddle' ? 0.56 : surface === 'dirt' ? 0.72 : 1.0;
+  const surfaceGrip = waterDepth >= 0.25 ? 0.52 : surface === 'puddle' ? 0.56 : surface === 'dirt' ? 0.72 : 1.0;
   const tireGrip = (isRain ? 0.64 : 1.0) * surfaceGrip;
   const drivenWeightShare = is4WD ? 0.84 : 0.56;
-  const surfaceRollDrag = surface === 'dirt' ? 295 : 145;
-  const puddleSplashDrag = surface === 'puddle' ? 16.0 : 0;
+  const surfaceRollDrag = surface === 'dirt' ? 295 : waterDepth >= 0.25 ? 240 + waterDepth * 260 : 145;
+  const puddleSplashDrag = (surface === 'puddle' ? 16.0 : 0) + waterDepth * 44.0;
 
   const substeps = Math.max(4, Math.ceil(dt * 240));
   const subDt = dt / substeps;
@@ -443,6 +466,8 @@ export function createInitialVehicleState() {
     steerAngle: 0,
     fourWheelDrive: false,
     surface: 'asphalt',
+    waterDepth: 0,
+    waterIntakeLevel: 0,
     wheelspin: false,
     engineBraking: 0,
     lugShudder: 0,

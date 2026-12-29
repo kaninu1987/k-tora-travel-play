@@ -102,12 +102,12 @@ export function createGridItem(kind) {
 export class CargoInventory {
   constructor() {
     this.items = [];
-    this.upgrades = { armor: 0, engine: 0, rack: 0 };
+    this.upgrades = { armor: 0, engine: 0, rack: 0, snorkel: 0 };
     this.resetStarterLoadout();
   }
 
   resetStarterLoadout() {
-    this.upgrades = { armor: 0, engine: 0, rack: 0 };
+    this.upgrades = { armor: 0, engine: 0, rack: 0, snorkel: 0 };
     this.items = [];
     this.addItemAutoFit('fuel');
     this.addItemAutoFit('ammo');
@@ -205,6 +205,14 @@ export class CargoInventory {
       const need = this.upgrades.engine + 1;
       return { ok: this.countAll('engine_part') >= need, costText: `機械部品 ×${need}`, maxed: false };
     }
+    if (type === 'snorkel') {
+      if (this.upgrades.snorkel >= 1) return { ok: false, costText: '装備済', maxed: true };
+      return {
+        ok: this.countAll('scrap') >= 1 && this.countAll('engine_part') >= 1,
+        costText: '装甲材 ×1 + 機械部品 ×1',
+        maxed: false,
+      };
+    }
     if (this.upgrades.rack >= 2) return { ok: false, costText: 'MAX', maxed: true };
     return {
       ok: this.countAll('scrap') >= 1 && this.countAll('engine_part') >= 1,
@@ -224,6 +232,11 @@ export class CargoInventory {
     if (type === 'engine') {
       if (!this.consumeKind('engine_part', this.upgrades.engine + 1)) return false;
       this.upgrades.engine++;
+      return true;
+    }
+    if (type === 'snorkel') {
+      if (!this.consumeKind('scrap', 1) || !this.consumeKind('engine_part', 1)) return false;
+      this.upgrades.snorkel = 1;
       return true;
     }
     if (!this.consumeKind('scrap', 1) || !this.consumeKind('engine_part', 1)) return false;

@@ -578,6 +578,7 @@ class KtoraTravelGame {
       armor: s.upgrades?.armor ?? 0,
       engine: s.upgrades?.engine ?? 0,
       rack: s.upgrades?.rack ?? 0,
+      snorkel: s.upgrades?.snorkel ?? 0,
     };
     this.inventory.items = Array.isArray(s.items) ? s.items : [];
     this.vehicle.maxHull = 100 + this.inventory.upgrades.armor * 25;
@@ -1126,6 +1127,8 @@ class KtoraTravelGame {
       this.speakHaruka('装甲板を溶接したよ！防御力アップだね！', { mood: 'happy' });
     } else if (type === 'engine') {
       this.speakHaruka('660ccエンジンをチューン！トルクがモリモリ上がったよ！', { mood: 'happy' });
+    } else if (type === 'snorkel') {
+      this.speakHaruka('シュノーケル装着完了！これで深い冠水エリアもエンジン水没せずに突破できるよ！', { mood: 'happy' });
     } else {
       this.speakHaruka('荷台ラックを拡張したよ！もっとたくさん積めるね！', { mood: 'happy' });
     }
@@ -1433,10 +1436,12 @@ class KtoraTravelGame {
     const targetSteer = Math.max(-1, Math.min(1, steerL - steerR + gp.steer));
     const steer = v.steer + (targetSteer - v.steer) * Math.min(1, dt * 9.5);
 
-    // 2. Sample terrain elevation, slope & road surface (asphalt / dirt / puddle)
+    // 2. Sample terrain elevation, slope, surface & flooded water depth
     const elev = this.stage ? this.stage.getElevation(v.x, v.z) : { y: 0, slopeForward: 0 };
     const slopeAlongHeading = elev.slopeForward * Math.cos(v.heading);
     const surface = this.stage?.getSurface ? this.stage.getSurface(v.x, v.z) : 'asphalt';
+    const waterDepth = this.stage?.getWaterDepth ? this.stage.getWaterDepth(v.x, v.z) : 0;
+    const hasSnorkel = (this.inventory.upgrades.snorkel || 0) > 0;
     const esc = getDayEscalation(this.day, this.difficulty);
 
     // 3. Step our verified 240Hz real MT drivetrain physics!
@@ -1451,6 +1456,8 @@ class KtoraTravelGame {
         slopeRad: slopeAlongHeading,
         weather: this.weather,
         surface,
+        waterDepth,
+        hasSnorkel,
         fourWheelDrive: v.fourWheelDrive,
         fuelMult: esc.fuelMult,
         engineUpgrade: this.inventory.upgrades.engine,
@@ -1461,8 +1468,29 @@ class KtoraTravelGame {
       dt
     );
 
-    // Surface dust / puddle splash particles & Haruka situational coaching
-    if (Math.abs(v.speed) > 2.2) {
+    if (ev.hydrolockedNow) {
+      this.audio.play('damage');
+      this.combat.damageFlash = 0.55;
+      this.speakHaruka(
+        'うわっ、深い水で吸気口が水没（ウォーターハンマー）！耐久 -14！青いポール側の浅瀬へ避けてから [F] で再始動して！',
+        { mood: 'surprised', category: 'hydrolock', cooldownSec: 4 }
+      );
+    }
+
+    // Surface dust / puddle / flooded wading splash particles & Haruka coaching
+    if (waterDepth >= 0.22) {
+      if (Math.abs(v.speed) > 1.0 && Math.random() < dt * 28) {
+        const rearX = v.x + Math.sin(v.heading) * 0.9;
+        const rearZ = v.z + Math.cos(v.heading) * 0.9;
+        this.smoke.spawn(rearX, v.y + 0.28, rearZ, '#7dd3fc', 1.7, 0.65, 1.8);
+      }
+      if (!hasSnorkel && waterDepth >= 0.35) {
+        this.speakHaruka(
+          '冠水エリアだよ！赤いポール側は深くてエンジン水没しちゃう！青いポール側の浅瀬を低速＋4WDで渡ろう！（荷台でシュノーケル改造も有効！）',
+          { mood: 'worried', category: 'flood_tip', cooldownSec: 26 }
+        );
+      }
+    } else if (Math.abs(v.speed) > 2.2) {
       const rearX = v.x + Math.sin(v.heading) * 1.15;
       const rearZ = v.z + Math.cos(v.heading) * 1.15;
       if (surface === 'dirt' && Math.random() < dt * 16) {
@@ -2083,6 +2111,7 @@ class KtoraTravelGame {
       cratesRemaining,
       canDismount: this.canDismountNow(),
       clutchReady,
+      hasSnorkel: (this.inventory.upgrades.snorkel || 0) > 0,
       tutorialStep: this.tutorial.step,
     });
   }
