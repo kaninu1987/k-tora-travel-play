@@ -294,9 +294,12 @@ class KtoraTravelGame {
     this.merchantActive = false;
     this.tips = new TipsArchive();
     this.tipsOpen = false;
+    this.ctrlOpen = false;
+    this.vrPrefs = loadJson('ktora_vr_prefs_v1', { shiftStyle: 'hybrid', steerStyle: 'hybrid' });
     this.roadsideEvents = [];
     this.activeRoadsideEvent = null;
     this.xr = new WebXrManager(this.renderer, this.scene, this.camera);
+    this.xr.setVrPrefs(this.vrPrefs);
     this.xr.onStateChange = (active) => {
       this.ui.setVrState(this.xr.supported, active);
     };
@@ -321,6 +324,8 @@ class KtoraTravelGame {
       onOpenMerchant: () => this.openMerchantModal(),
       onCloseMerchant: () => this.closeMerchantModal(),
       onToggleTips: (force) => this.toggleTips(force),
+      onToggleCtrlSettings: (force) => this.toggleCtrlSettings(force),
+      onSetVrPref: (key, val) => this.setVrPref(key, val),
       onActionPrompt: () => {
         if (!this.tryInteractRoadsideEvent()) this.dismountOrBoard();
       },
@@ -494,6 +499,7 @@ class KtoraTravelGame {
 
     this.loadTutorialCourse();
     this.ui.setTransmissionMode(this.transmissionMode);
+    this.ui.setCtrlSettingsUi(this.transmissionMode, this.vrPrefs);
     this.ui.setDifficulty(this.difficulty);
     this.ui.setBondUi(this.bond);
     this.ui.setMutedIcon(this.audio.isMuted());
@@ -511,9 +517,39 @@ class KtoraTravelGame {
     this.renderer.setAnimationLoop((t) => this.loop(t));
   }
 
+  toggleCtrlSettings(force) {
+    this.ctrlOpen = force ?? !this.ctrlOpen;
+    this.audio.play('ui');
+    if (this.ctrlOpen) {
+      this.ui.setCtrlSettingsUi(this.transmissionMode, this.vrPrefs);
+      this.keys.clear();
+      this.analogPedals = { clutch: null, brake: null, gas: null };
+    }
+    this.ui.updateScreenVisibility(
+      this.screen,
+      this.phase,
+      this.inventoryOpen,
+      Boolean(this.activeEncounter),
+      this.storyActive,
+      this.merchantActive,
+      this.tipsOpen,
+      this.ctrlOpen
+    );
+  }
+
+  setVrPref(key, val) {
+    if (key !== 'shiftStyle' && key !== 'steerStyle') return;
+    this.vrPrefs = { ...this.vrPrefs, [key]: val };
+    this.xr.setVrPrefs(this.vrPrefs);
+    saveJson('ktora_vr_prefs_v1', this.vrPrefs);
+    this.ui.setCtrlSettingsUi(this.transmissionMode, this.vrPrefs);
+    this.audio.play('ui');
+  }
+
   setTransmissionMode(mode) {
     this.transmissionMode = mode;
     this.ui.setTransmissionMode(mode);
+    this.ui.setCtrlSettingsUi(this.transmissionMode, this.vrPrefs);
     if (this.screen === 'playing') {
       const c = this.getCtrl();
       this.speakHaruka(
@@ -570,6 +606,10 @@ class KtoraTravelGame {
         this.ui.toggleDevLog();
         return;
       }
+      if (e.code === 'Escape' && this.ctrlOpen) {
+        this.toggleCtrlSettings(false);
+        return;
+      }
       if (this.screen !== 'playing') return;
       if (this.activeInputMode === 'gamepad') this.setActiveInputMode('keyboard');
       if (e.code === 'Space') {
@@ -588,7 +628,7 @@ class KtoraTravelGame {
         this.toggleTips(false);
         return;
       }
-      if (this.tipsOpen || this.activeEncounter) return;
+      if (this.tipsOpen || this.ctrlOpen || this.activeEncounter) return;
 
       if (e.code === 'KeyI' || e.code === 'Tab') {
         e.preventDefault();
@@ -2019,9 +2059,11 @@ class KtoraTravelGame {
       }
     }
 
-    // Allow closing Inventory or Tips modal with Gamepad B (or D-Pad Left for Inventory)!
+    // Allow closing Inventory, Tips, or Control Settings modal with Gamepad B!
     if (mode === 'modal') {
-      if (this.tipsOpen && justPressed(1)) {
+      if (this.ctrlOpen && justPressed(1)) {
+        this.toggleCtrlSettings(false);
+      } else if (this.tipsOpen && justPressed(1)) {
         this.toggleTips(false);
       } else if (this.inventoryOpen && (justPressed(1) || justPressed(14))) {
         this.toggleInventory(false);
@@ -2111,12 +2153,13 @@ class KtoraTravelGame {
       this.screen !== 'playing' ||
       this.inventoryOpen ||
       this.tipsOpen ||
+      this.ctrlOpen ||
       this.phase === 'route_select' ||
       this.activeEncounter ||
       this.storyActive ||
       this.merchantActive
     ) {
-      if (this.inventoryOpen || this.tipsOpen) this.pollGamepad('modal');
+      if (this.inventoryOpen || this.tipsOpen || this.ctrlOpen) this.pollGamepad('modal');
       this.audio.updateEngine(false, 0, 0, false, 0);
       this.animateHaruka(dt);
       this.updateCargoCamera(dt);
@@ -2169,8 +2212,13 @@ class KtoraTravelGame {
         onShiftUp: () => this.shiftSequential(1),
         onShiftDown: () => this.shiftSequential(-1),
         onToggle4WD: () => this.toggle4WD(),
+        onDismount: () => {
+          if (this.phase === 'driving' && this.dismountLockTimer <= 0) this.dismountOrBoard();
+        },
+        onCycleRadio: () => this.cycleRadio(),
       },
-      this.truckRig
+      this.truckRig,
+      dt
     );
     const gp = {
       steer: xrIn.isGrabSteer || xrIn.steer !== 0 ? xrIn.steer : gpRaw.steer,
@@ -3117,17 +3165,34 @@ class KtoraTravelGame {
     }
 
     const gp = this.pollGamepad('onfoot');
+    const xrFoot = this.xr.pollXrOnFoot({
+      onFire: () => this.fireWeapon(),
+      onReload: () => this.startReload(),
+      onCycleWeapon: (d) => this.cycleWeapon(d),
+      onInteractOrBoard: () => {
+        if (!this.tryInteractRoadsideEvent()) this.dismountOrBoard();
+      },
+    });
+    if (this.xr.active) this.adsActive = xrFoot.ads || this.adsActive;
+    const lookX = gp.lookX + xrFoot.lookX;
+    const lookY = gp.lookY + xrFoot.lookY;
     if (this.keys.has('ArrowLeft')) c.yaw += 2.2 * dt;
     if (this.keys.has('ArrowRight')) c.yaw -= 2.2 * dt;
-    if (gp.lookX !== 0) c.yaw -= gp.lookX * 2.4 * dt;
-    if (gp.lookY !== 0) c.pitch = Math.max(-0.65, Math.min(0.65, c.pitch - gp.lookY * 1.9 * dt));
+    if (lookX !== 0) c.yaw -= lookX * 2.4 * dt;
+    if (lookY !== 0) c.pitch = Math.max(-0.65, Math.min(0.65, c.pitch - lookY * 1.9 * dt));
 
     const fwd =
       (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) +
       gp.moveY +
+      xrFoot.moveY +
       this.touchMove.y;
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + gp.moveX + this.touchMove.x;
+    const strafe =
+      (this.keys.has('KeyD') ? 1 : 0) -
+      (this.keys.has('KeyA') ? 1 : 0) +
+      gp.moveX +
+      xrFoot.moveX +
+      this.touchMove.x;
     const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.adsActive;
     const moveSpeed = this.adsActive ? 3.2 : sprinting ? 8.0 : 5.4;
 

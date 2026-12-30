@@ -389,10 +389,37 @@ export function buildHighDetailKeiTruck() {
   gaugeHood.position.set(0.32, 1.12, -1.12);
   root.add(gaugeHood);
 
-  // Center stereo/HVAC console bezel
+  // Center stereo/HVAC console bezel + tactile Cassette Radio Deck (VR touchable!)
   const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.12), interiorMat);
   consoleBox.position.set(-0.02, 0.92, -1.04);
   root.add(consoleBox);
+
+  const radioDeck = new THREE.Group();
+  radioDeck.name = 'RadioDeckAnchor';
+  radioDeck.position.set(-0.02, 0.95, -0.975);
+  const radioFace = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.085, 0.02), dashTopMat);
+  const radioDisplay = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, 0.026, 0.024),
+    new THREE.MeshBasicMaterial({ color: '#fbbf24' })
+  );
+  radioDisplay.position.set(-0.015, 0.014, 0.002);
+  const radioKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.022, 12), chromeMat);
+  radioKnob.rotation.x = Math.PI / 2;
+  radioKnob.position.set(0.072, 0, 0.014);
+  const cassetteSlot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.016, 0.024), bumperMat);
+  cassetteSlot.position.set(-0.015, -0.02, 0.002);
+  radioDeck.add(radioFace, radioDisplay, radioKnob, cassetteSlot);
+  root.add(radioDeck);
+
+  // Driver-side (Right) Inner Door Handle (`DoorHandlePivot`) for VR grab-to-dismount!
+  const doorHandlePivot = new THREE.Group();
+  doorHandlePivot.name = 'DoorHandlePivot';
+  doorHandlePivot.position.set(0.65, 0.92, -0.68);
+  const doorBezel = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.068, 0.14), dashTopMat);
+  const doorLever = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.024, 0.105), chromeMat);
+  doorLever.position.set(-0.022, 0, 0.008);
+  doorHandlePivot.add(doorBezel, doorLever);
+  root.add(doorHandlePivot);
 
   // Steering Column + Smooth 32-segment Steering Wheel (`SteeringWheelPivot`)
   const colShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.34, 14), interiorMat);
