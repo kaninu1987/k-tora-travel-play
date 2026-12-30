@@ -11,6 +11,7 @@ import { createRoadEncounter, pickRandomEncounterKind } from './game/encounterSy
 import { CargoInventory, ITEM_CATALOG } from './game/inventorySystem.js';
 import { generateRouteChoices } from './game/routeSystem.js';
 import { getBondRankLabel, getStoryEventForDay } from './game/storySystem.js';
+import { TipsArchive } from './game/tipsArchive.js';
 import {
   attemptGearShift,
   createInitialVehicleState,
@@ -24,6 +25,7 @@ import {
   createProceduralEnvironment,
   updateAnimatedWater,
 } from './world/pbrMaterials.js';
+import { spawnRealtimeRoadsideEvent, triggerSurvivorAmbush } from './world/roadsideEvents.js';
 import { createSmokeSystem } from './world/sceneryProps.js';
 import {
   buildAllWeaponViewmodels,
@@ -290,6 +292,10 @@ class KtoraTravelGame {
     this.junk = 30;
     this.storyActive = false;
     this.merchantActive = false;
+    this.tips = new TipsArchive();
+    this.tipsOpen = false;
+    this.roadsideEvents = [];
+    this.activeRoadsideEvent = null;
     this.xr = new WebXrManager(this.renderer, this.scene, this.camera);
     this.xr.onStateChange = (active) => {
       this.ui.setVrState(this.xr.supported, active);
@@ -314,6 +320,10 @@ class KtoraTravelGame {
       onInventoryChanged: () => this.syncCargo3D(),
       onOpenMerchant: () => this.openMerchantModal(),
       onCloseMerchant: () => this.closeMerchantModal(),
+      onToggleTips: (force) => this.toggleTips(force),
+      onActionPrompt: () => {
+        if (!this.tryInteractRoadsideEvent()) this.dismountOrBoard();
+      },
       onDismountOrBoard: () => this.dismountOrBoard(),
       onSelectRoute: (route) => this.startRouteStage(route),
       onSelectEncounterChoice: (choice) => this.resolveEncounter(choice),
@@ -412,7 +422,7 @@ class KtoraTravelGame {
         shift1: '「クラッチ」を押さえながらHゲート「1」',
         shift2: '「クラッチ」を押さえながらHゲート「2」',
         shiftSeqUp: '右下の「▲ UP」',
-        fourWd: '上部の「2WD」ボタン',
+        fourWd: '下部メーターの「2WD」スイッチ',
         inv: '上部の「📦 荷台」',
         dismount: '「🚪 降車」ボタン',
         board: '「乗車」ボタン',
@@ -508,8 +518,8 @@ class KtoraTravelGame {
       const c = this.getCtrl();
       this.speakHaruka(
         mode === 'real_mt'
-          ? `リアルMT（Hパターン）に切替！${c.clutchShift}${c.mode === 'gamepad' ? ' [RB/X] で本格シフト！' : ' ギアを入れて本格シフト！'}`
-          : `簡易シーケンシャルに切替！${c.shiftSeqUp} / ${c.mode === 'gamepad' ? '[X]' : c.mode === 'touch' ? '「▼ DN」' : '[Q]'} で自動クラッチ変速できるよ！`,
+          ? `リアルMT（Hパターン）に切替！${c.clutchShift}${c.mode === 'gamepad' ? ' [RB]UP / [X]DN で本格シフト！' : ' ギアを入れて本格シフト！'}`
+          : `簡易シーケンシャルに切替！${c.shiftSeqUp} / ${c.mode === 'gamepad' ? '[LB・X]' : c.mode === 'touch' ? '「▼ DN」' : '[Q]'} で自動クラッチ変速できるよ！`,
         { mood: 'happy', category: 'mode_switch', cooldownSec: 2.0, displaySec: 4.5 }
       );
     }
@@ -539,7 +549,7 @@ class KtoraTravelGame {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (this.screen !== 'playing' || this.inventoryOpen || this.activeEncounter) return;
+        if (this.screen !== 'playing' || this.inventoryOpen || this.activeEncounter || this.tipsOpen) return;
         if (this.phase === 'onfoot') {
           this.cycleWeapon(e.deltaY > 0 ? 1 : -1);
           return;
@@ -568,7 +578,17 @@ class KtoraTravelGame {
       }
       this.keys.add(e.code);
       if (e.repeat) return;
-      if (this.activeEncounter) return;
+
+      if (e.code === 'KeyH') {
+        e.preventDefault();
+        this.toggleTips();
+        return;
+      }
+      if (e.code === 'Escape' && this.tipsOpen) {
+        this.toggleTips(false);
+        return;
+      }
+      if (this.tipsOpen || this.activeEncounter) return;
 
       if (e.code === 'KeyI' || e.code === 'Tab') {
         e.preventDefault();
@@ -586,7 +606,12 @@ class KtoraTravelGame {
         else if (e.code === 'Digit5') this.selectGearDirect(5);
         else if (e.code === 'Digit0' || e.code === 'KeyN') this.selectGearDirect(0);
         else if (e.code === 'Backquote' || e.code === 'KeyV') this.selectGearDirect(-1);
-        else if (e.code === 'KeyE') this.shiftSequential(1);
+        else if (e.code === 'KeyE') {
+          // If stopped near a roadside merchant truck, [E] opens trade; otherwise Shift Up!
+          if (!(Math.abs(this.vehicle.speed) < 2.0 && this.tryInteractRoadsideEvent())) {
+            this.shiftSequential(1);
+          }
+        }
         else if (e.code === 'KeyQ') this.shiftSequential(-1);
         else if (e.code === 'KeyB' || e.code === 'KeyX' || keyLower === 'b') this.toggleHandbrake();
         else if (e.code === 'KeyG' || keyLower === 'g') this.toggle4WD();
@@ -603,7 +628,8 @@ class KtoraTravelGame {
           }
         }
       } else if (this.phase === 'onfoot') {
-        if (e.code === 'KeyF') this.dismountOrBoard();
+        if (e.code === 'KeyE') this.tryInteractRoadsideEvent();
+        else if (e.code === 'KeyF') this.dismountOrBoard();
         else if (e.code === 'KeyR') this.startReload();
         else if (e.code === 'Space') this.fireWeapon();
         else if (e.code === 'Digit1') this.selectWeapon('revolver');
@@ -1106,6 +1132,35 @@ class KtoraTravelGame {
     saveJson(SAVE_KEY, this.buildSaveSnapshot());
   }
 
+  unlockTip(id) {
+    const tip = this.tips?.unlock(id);
+    if (!tip) return;
+    this.ui.showTipUnlockToast(tip);
+    this.ui.setTipsUnread(this.tips.unreadCount);
+    this.devLog.log('TIP', `Tips解放: ${tip.title}`, 'info');
+  }
+
+  toggleTips(force) {
+    this.tipsOpen = force ?? !this.tipsOpen;
+    this.audio.play('ui');
+    if (this.tipsOpen) {
+      this.tips.markAllRead();
+      this.ui.setTipsUnread(0);
+      this.ui.renderTipsArchive(this.tips.getList(), this.tips.getUnlockedCount(), this.tips.getTotalCount());
+      this.keys.clear();
+      this.analogPedals = { clutch: null, brake: null, gas: null };
+    }
+    this.ui.updateScreenVisibility(
+      this.screen,
+      this.phase,
+      this.inventoryOpen,
+      Boolean(this.activeEncounter),
+      this.storyActive,
+      this.merchantActive,
+      this.tipsOpen
+    );
+  }
+
   startRouteStage(route) {
     this.audio.play('ui');
     this.currentRoute = route;
@@ -1113,15 +1168,29 @@ class KtoraTravelGame {
     this.weatherShiftStage = 0;
     this.activeEncounter = null;
     this.usedEncounterKinds.clear();
-    this.encounterTriggerZs = [
-      -Math.round(route.distance * (0.26 + Math.random() * 0.06)),
-      -Math.round(route.distance * (0.76 + Math.random() * 0.06)),
-    ];
+    this.encounterTriggerZs = [];
+    this.roadsideEvents = [];
+    this.activeRoadsideEvent = null;
 
     this.clearStage();
     const esc = getDayEscalation(this.day, this.difficulty);
     this.stage = buildRoadStage(this.templates, route, this.day, esc);
     this.scene.add(this.stage.group);
+
+    // Pre-spawn 2 real-time 3D roadside events directly along the route (zero modal pause!)
+    const eventZs = [
+      -Math.round(route.distance * (0.25 + Math.random() * 0.08)),
+      -Math.round(route.distance * (0.64 + Math.random() * 0.08)),
+    ];
+    for (const ez of eventZs) {
+      const kind = pickRandomEncounterKind(this.day, this.usedEncounterKinds);
+      this.usedEncounterKinds.add(kind);
+      const ev = spawnRealtimeRoadsideEvent(this.stage, this.templates, kind, ez, this.day, esc.enemyHpMult);
+      if (ev) {
+        this.roadsideEvents.push(ev);
+        this.devLog.log('EVENT', `路肩イベント配置: ${ev.label} (z=${ez}${ev.isTrap ? ', 罠!' : ''})`, 'info');
+      }
+    }
 
     applyWeatherAtmosphere(route.weather, this.scene, this.skyUniforms, this.sunLight, this.hemiLight, this.rainPoints);
 
@@ -1135,43 +1204,184 @@ class KtoraTravelGame {
 
     const line =
       route.weather === 'rain'
-        ? '激しい豪雨だよ！路面が滑りやすいから低速ギアの踏みすぎ注意、ブレーキも早めにね！'
+        ? '激しい豪雨だよ！路面が滑りやすいから4WD [G] と早めのブレーキを意識しよう！'
         : route.weather === 'toxic_fog'
           ? '有毒な霧が立ち込める峠道…アップダウンがあるからギアをこまめに落として走り抜けよう！'
           : route.weather === 'landslide'
-            ? '落石が多い旧道だよ！岩を避けつつ、停車＋サイドB [B] でいつでも降りて物資を探せるよ！'
-            : `「${route.name}」へ出発！まずはクラッチを踏んで1速に入れて発進しよう！`;
+            ? '落石が多い旧道だよ！路肩のイベントや物資は、停車＋サイドB [B] で降りてリアルタイム探索できるよ！'
+            : `「${route.name}」へ出発！路肩の行商人や生存者、廃墟はそのまま3D空間に現れるよ！`;
 
     this.speakHaruka(line, {
       sub: `DAY ${this.day} — ${route.name}`,
       mood: route.weather === 'toxic_fog' ? 'worried' : 'happy',
     });
-    this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+    this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, false, false);
   }
 
   triggerEncounter(forcedKind) {
-    if (this.screen !== 'playing' || this.activeEncounter) return;
-    if (this.phase !== 'driving' && !forcedKind) return;
+    if (this.screen !== 'playing' || !this.stage) return;
     const kind = forcedKind ?? pickRandomEncounterKind(this.day, this.usedEncounterKinds);
     this.usedEncounterKinds.add(kind);
-    const enc = createRoadEncounter(kind, this.day);
-    this.activeEncounter = enc;
-    this.keys.clear();
-    this.analogPedals = { clutch: null, brake: null, gas: null };
-    this.audio.playHarukaVoice(enc.harukaMood, 'vo_encounter');
-    this.ui.renderEncounter(enc);
-    this.ui.updateScreenVisibility(this.screen, this.phase, false, true);
-    this.ui.updateNavGuide(false, '', 0, 0);
+    const esc = getDayEscalation(this.day, this.difficulty);
+    const spawnZ = this.vehicle.z - 34;
+    const ev = spawnRealtimeRoadsideEvent(this.stage, this.templates, kind, spawnZ, this.day, esc.enemyHpMult);
+    if (ev) {
+      this.roadsideEvents.push(ev);
+      this.devLog.log('EVENT', `リアルタイム遭遇生成: ${ev.label} (z=${spawnZ.toFixed(0)}${ev.isTrap ? ', 罠!' : ''})`, 'info');
+    }
+  }
+
+  springSurvivorTrap(ev) {
+    if (!ev || ev.trapTriggered) return;
+    const esc = getDayEscalation(this.day, this.difficulty);
+    const spawned = triggerSurvivorAmbush(this.stage, this.templates, ev, this.day, esc.enemyHpMult);
+    this.audio.play('damage', 1.1);
+    this.audio.playWeaponFire('revolver');
+    this.unlockTip('survivor_trap');
+    this.devLog.log('EVENT', `生存者の罠発動！ 待ち伏せレイダー ×${spawned.length} 出現！`, 'dmg');
+    this.speakHaruka('うわっ、罠だ！！「引っかかったな！」って略奪者が飛び出してきた！迎撃するか軽トラへ逃げて！！', {
+      mood: 'surprised',
+      displaySec: 6.0,
+    });
+  }
+
+  updateRoadsideEvents(dt) {
+    if (!this.roadsideEvents || this.roadsideEvents.length === 0) {
+      this.activeRoadsideEvent = null;
+      return;
+    }
+    const px = this.phase === 'onfoot' ? this.combat.x : this.vehicle.x;
+    const pz = this.phase === 'onfoot' ? this.combat.z : this.vehicle.z;
+    let nearest = null;
+    let nearestDist = Infinity;
+
+    for (const ev of this.roadsideEvents) {
+      if (ev.wavingArm && !ev.resolved) {
+        ev.wavingArm.rotation.z = -0.35 + Math.sin(this.simTime * 7.2) * 0.42;
+      }
+      if (ev.beaconLamp) {
+        const s = 0.88 + Math.sin(this.simTime * 5.0) * 0.22;
+        ev.beaconLamp.scale.setScalar(s);
+      }
+
+      const d = Math.hypot(px - ev.x, pz - ev.z);
+      const aheadDist = pz - ev.z; // positive when event is ahead along -Z
+      if (!ev.announced && aheadDist > 12 && aheadDist < 76) {
+        ev.announced = true;
+        this.unlockTip('roadside_events');
+        this.audio.playHarukaVoice(ev.announceMood || 'normal', 'vo_encounter');
+        this.speakHaruka(ev.announceLine, { mood: ev.announceMood || 'normal', displaySec: 5.5 });
+      }
+
+      // Survivor Trap: springs automatically in real time if player walks right up on foot!
+      if (ev.kind === 'stranded_survivor' && ev.isTrap && !ev.trapTriggered && this.phase === 'onfoot' && d < 6.4) {
+        this.springSurvivorTrap(ev);
+        continue;
+      }
+
+      if (!ev.resolved && ev.interactRadius > 0) {
+        const checkR = this.phase === 'driving' ? Math.max(ev.interactRadius, 12.5) : ev.interactRadius;
+        if (d < checkR && d < nearestDist) {
+          nearest = ev;
+          nearestDist = d;
+        }
+      }
+    }
+    this.activeRoadsideEvent = nearest;
+  }
+
+  tryInteractRoadsideEvent() {
+    const ev = this.activeRoadsideEvent;
+    if (!ev || ev.resolved) return false;
+
+    if (ev.kind === 'wandering_merchant') {
+      ev.resolved = true;
+      this.activeRoadsideEvent = null;
+      this.vehicle.speed = 0;
+      this.vehicle.handbrake = true;
+      this.unlockTip('cargo_merchant');
+      this.openMerchantModal();
+      return true;
+    }
+
+    if (ev.kind === 'abandoned_gas_station') {
+      if (this.phase !== 'onfoot') {
+        const c = this.getCtrl();
+        this.speakHaruka(`給油するには停車して ${c.hb} サイドBを引き、${c.dismount} で降りて手動ポンプを操作してね！`, {
+          mood: 'normal',
+          category: 'gas_dismount',
+          cooldownSec: 4,
+          displaySec: 4.5,
+        });
+        return false;
+      }
+      ev.resolved = true;
+      this.activeRoadsideEvent = null;
+      this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 38);
+      this.audio.play('loot');
+      this.devLog.log('EVENT', `廃墟給油所で手動給油: 燃料+38% -> ${Math.round(this.vehicle.fuel)}%`, 'ok');
+      // 45% chance pump noise draws nearby Mutant Boars in real time!
+      if (Math.random() < 0.45 && this.stage) {
+        spawnEncounterActors(this.stage, this.templates, 'boar_herd', this.combat.z - 6, this.day, 'combat');
+        this.speakHaruka('手動ポンプで燃料 +38% 補給！……あっ、ポンプの音にイノシシが寄ってきた！迎撃しよう！', {
+          mood: 'surprised',
+          displaySec: 5.5,
+        });
+      } else {
+        this.speakHaruka('手動ポンプで燃料 +38% 補給完了！静かに汲み上げられたね！', {
+          mood: 'happy',
+          displaySec: 4.5,
+        });
+      }
+      return true;
+    }
+
+    if (ev.kind === 'stranded_survivor') {
+      if (this.phase !== 'onfoot') {
+        const c = this.getCtrl();
+        this.speakHaruka(`生存者に近づくには停車して ${c.hb} サイドB→ ${c.dismount} で降りよう（罠に備えて銃の確認を！）`, {
+          mood: 'focused',
+          category: 'surv_dismount',
+          cooldownSec: 4,
+          displaySec: 4.5,
+        });
+        return false;
+      }
+      if (ev.isTrap) {
+        this.springSurvivorTrap(ev);
+        this.activeRoadsideEvent = null;
+        return true;
+      }
+      // Friendly survivor reward!
+      ev.resolved = true;
+      this.activeRoadsideEvent = null;
+      this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 20);
+      this.junk += 25;
+      this.bond += 5;
+      this.ui.setBondUi(this.bond);
+      this.inventory.addItemAutoFit(Math.random() < 0.5 ? 'engine_part' : 'medkit');
+      this.syncCargo3D();
+      this.audio.play('cheer');
+      this.devLog.log('EVENT', '友好的な生存者と交流: 燃料+20%, 鉄クズ+25, 物資獲得, 絆+5', 'ok');
+      this.speakHaruka('本当に親切な旅人さんだった！燃料とパーツを分けてくれたよ（燃料+20% / 鉄クズ+25 / 絆+5）！', {
+        mood: 'happy',
+        displaySec: 5.5,
+      });
+      return true;
+    }
+
+    return false;
   }
 
   openMerchantModal() {
     this.merchantActive = true;
     this.inventoryOpen = false;
     this.activeEncounter = null;
+    this.unlockTip('cargo_merchant');
     this.keys.clear();
     this.analogPedals = { clutch: null, brake: null, gas: null };
     this.audio.play('ui');
-    this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, true);
+    this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, true, false);
 
     const refresh = () => {
       this.ui.renderMerchant(
@@ -1209,7 +1419,7 @@ class KtoraTravelGame {
   closeMerchantModal() {
     this.merchantActive = false;
     this.audio.play('ui');
-    this.ui.updateScreenVisibility(this.screen, this.phase, this.inventoryOpen, Boolean(this.activeEncounter), this.storyActive, false);
+    this.ui.updateScreenVisibility(this.screen, this.phase, this.inventoryOpen, Boolean(this.activeEncounter), this.storyActive, false, this.tipsOpen);
   }
 
   resolveEncounter(choice) {
@@ -1403,6 +1613,7 @@ class KtoraTravelGame {
       this.weaponView.setActive(this.combat.weaponId);
       this.syncWeaponVisuals();
       this.audio.play('ui');
+      this.unlockTip('weapons_3');
       const aliveCount = this.stage ? this.stage.enemies.filter((e) => e.alive).length : 0;
       this.devLog.log('SYS', `降車 (z=${this.vehicle.z.toFixed(1)}, 残存敵=${aliveCount}, 武器=${this.combat.weaponId})`, 'info');
       this.speakHaruka('外に出たよ！リボルバー・二連散弾銃・ボルト猟銃を使い分けて敵を迎撃しよう！', {
@@ -1410,7 +1621,7 @@ class KtoraTravelGame {
         mood: 'normal',
         displaySec: 5.0,
       });
-      this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+      this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, false, false);
     } else if (this.phase === 'onfoot') {
       if (!this.isPlayerNearTruck()) {
         this.speakHaruka(`軽トラの近くに戻ってから ${c.board} で乗車してね！`, { mood: 'worried', category: 'bd_far', cooldownSec: 4, displaySec: 3.5 });
@@ -1424,7 +1635,7 @@ class KtoraTravelGame {
       this.audio.play('ui');
       this.devLog.log('SYS', '軽トラに乗車', 'info');
       this.speakHaruka(`おかえり！${c.hb} でサイドブレーキを解除して出発しよう！`, { mood: 'happy', displaySec: 4.0 });
-      this.ui.updateScreenVisibility(this.screen, this.phase, false, false);
+      this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, false, false);
     }
   }
 
@@ -1434,8 +1645,11 @@ class KtoraTravelGame {
     this.touchMove.x = 0;
     this.touchMove.y = 0;
     this.syncCargo3D();
-    if (this.inventoryOpen) this.ui.renderInventory(this.inventory, this.vehicle, this.combat);
-    this.ui.updateScreenVisibility(this.screen, this.phase, this.inventoryOpen);
+    if (this.inventoryOpen) {
+      this.unlockTip('cargo_merchant');
+      this.ui.renderInventory(this.inventory, this.vehicle, this.combat);
+    }
+    this.ui.updateScreenVisibility(this.screen, this.phase, this.inventoryOpen, Boolean(this.activeEncounter), this.storyActive, this.merchantActive, this.tipsOpen);
   }
 
   useInventoryItem(itemId) {
@@ -1805,16 +2019,20 @@ class KtoraTravelGame {
       }
     }
 
-    // Allow closing Inventory modal with Gamepad B or D-Pad Left!
+    // Allow closing Inventory or Tips modal with Gamepad B (or D-Pad Left for Inventory)!
     if (mode === 'modal') {
-      if (this.inventoryOpen && (justPressed(1) || justPressed(14))) {
+      if (this.tipsOpen && justPressed(1)) {
+        this.toggleTips(false);
+      } else if (this.inventoryOpen && (justPressed(1) || justPressed(14))) {
         this.toggleInventory(false);
       }
       return { steer: 0, gas: null, brake: null, clutch: null, moveX: 0, moveY: 0, lookX: 0, lookY: 0 };
     }
 
     if (mode === 'onfoot') {
-      if (justPressed(0)) this.dismountOrBoard(); // A = Board truck
+      if (justPressed(0)) {
+        if (!this.tryInteractRoadsideEvent()) this.dismountOrBoard(); // A = Roadside Event or Board truck
+      }
       if (justPressed(2)) this.startReload();     // X = Reload
       if (justPressed(3) || justPressed(5)) this.cycleWeapon(1);  // Y or RB = Next weapon
       if (justPressed(4)) this.cycleWeapon(-1);                   // LB = Prev weapon
@@ -1826,24 +2044,27 @@ class KtoraTravelGame {
     }
 
     // Driving mode full gamepad map:
-    // L-Stick = Steer | RT = Gas | LT = Brake | LB = Full Clutch | R-Stick Down = Analog Half-Clutch (0..100%)
-    // RB = Shift Up | X = Shift Down | Y / Start = Ignition | B = Handbrake | A = Dismount (road trip only!)
-    // D-Pad: Up = 4WD | Down = Headlights | Left = Inventory | Right = Radio | Select = Camera
-    const lbClutch = gp.buttons[4]?.pressed ? 1.0 : 0;
+    // Real MT: L-Stick = Steer | RT = Gas | LT = Brake | LB = Full Clutch | R-Stick Down = Analog Half-Clutch | RB = Shift Up | X = Shift Down
+    // Assist Seq: L-Stick = Steer | RT = Gas | LT = Brake | RB = Shift Up | LB or X = Shift Down (paddle-shift!)
+    // Y / Start = Ignition | B = Handbrake | A = Dismount / Interact | D-Pad: Up = 4WD | Down = Headlights | Left = Inventory | Right = Radio | Select = Camera
+    const isSeq = this.transmissionMode === 'assist_seq';
+    const lbClutch = !isSeq && gp.buttons[4]?.pressed ? 1.0 : 0;
     const analogStickClutch = ry > 0.08 ? Math.min(1, ry) : 0;
     const clutchVal = Math.max(lbClutch, analogStickClutch);
     this.lastGpClutch = clutchVal;
 
-    if (justPressed(5)) this.shiftSequential(1);       // RB
-    if (justPressed(2)) this.shiftSequential(-1);      // X
+    if (justPressed(5)) this.shiftSequential(1);                  // RB = Shift Up
+    if (justPressed(2) || (isSeq && justPressed(4))) this.shiftSequential(-1); // X (or LB in assist_seq!) = Shift Down
     if (justPressed(3) || justPressed(9)) this.toggleIgnition(); // Y / Start
-    if (justPressed(1)) this.toggleHandbrake();        // B
-    if (justPressed(0) && this.dismountLockTimer <= 0 && this.phase === 'driving') this.dismountOrBoard(); // A
-    if (justPressed(8)) this.toggleCamera();           // Select / Back
-    if (justPressed(12)) this.toggle4WD();             // D-pad Up
-    if (justPressed(13)) this.toggleHeadlights();      // D-pad Down
-    if (justPressed(14)) this.toggleInventory();       // D-pad Left
-    if (justPressed(15)) this.cycleRadio();            // D-pad Right
+    if (justPressed(1)) this.toggleHandbrake();                  // B
+    if (justPressed(0) && this.dismountLockTimer <= 0 && this.phase === 'driving') {
+      if (!this.tryInteractRoadsideEvent()) this.dismountOrBoard(); // A = Roadside Event or Dismount
+    }
+    if (justPressed(8)) this.toggleCamera();                     // Select / Back
+    if (justPressed(12)) this.toggle4WD();                       // D-pad Up
+    if (justPressed(13)) this.toggleHeadlights();                // D-pad Down
+    if (justPressed(14)) this.toggleInventory();                 // D-pad Left
+    if (justPressed(15)) this.cycleRadio();                      // D-pad Right
 
     return {
       steer: -lx,
@@ -1891,12 +2112,13 @@ class KtoraTravelGame {
     if (
       this.screen !== 'playing' ||
       this.inventoryOpen ||
+      this.tipsOpen ||
       this.phase === 'route_select' ||
       this.activeEncounter ||
       this.storyActive ||
       this.merchantActive
     ) {
-      if (this.inventoryOpen) this.pollGamepad('modal');
+      if (this.inventoryOpen || this.tipsOpen) this.pollGamepad('modal');
       this.audio.updateEngine(false, 0, 0, false, 0);
       this.animateHaruka(dt);
       this.updateCargoCamera(dt);
@@ -1909,6 +2131,10 @@ class KtoraTravelGame {
       this.audio.updateRadio(dt, true);
     } else if (this.phase === 'onfoot') {
       this.stepOnFoot(dt);
+    }
+
+    if (this.phase === 'driving' || this.phase === 'onfoot') {
+      this.updateRoadsideEvents(dt);
     }
 
     if (this.phase === 'driving') {
@@ -2191,15 +2417,19 @@ class KtoraTravelGame {
     if (ev.revMatchEvent === 'perfect') {
       this.score += 35;
       v.clutchTemp = Math.max(0, v.clutchTemp - 0.12);
+      this.unlockTip('rev_match');
       this.speakHaruka('完璧な回転合わせ（ブリッピング）！滑らかなシフトダウンだね！', {
         mood: 'happy',
         category: 'revmatch',
         cooldownSec: 22,
         displaySec: 3.5,
       });
+    } else if (ev.revMatchEvent === 'rough') {
+      this.unlockTip('shift_shock');
     } else if (ev.revMatchEvent === 'overrev') {
       v.hull = Math.max(1, v.hull - ev.overRevDamage);
       this.audio.play('damage', 1.15);
+      this.unlockTip('overrev');
       this.devLog.log('DMG', `オーバーレブ: 車体-${Math.round(ev.overRevDamage)} -> ${Math.round(v.hull)}/${v.maxHull}`, 'dmg');
       this.speakHaruka('オーバーレブ！高速で低いギアに入れすぎたよ、エンジンに負担がかかった！', {
         mood: 'surprised',
@@ -2208,6 +2438,12 @@ class KtoraTravelGame {
         displaySec: 4.0,
       });
     }
+
+    if (v.gearGrindFlash > 0.5) this.unlockTip('gear_grind');
+    if (v.engineBraking > 0.35 && (v.terrainPitch || 0) < -0.04) this.unlockTip('engine_brake');
+    if (surface === 'mud' || v.mudSink > 0.15) this.unlockTip('mud_4wd');
+    if (v.waterDepth > 0.25) this.unlockTip('flood_snorkel');
+    if (this.phase === 'tutorial' && this.tutorial.step === 6) this.unlockTip('hill_start');
 
     if (ev.fuelDepletedNow) {
       this.audio.play('stall');
@@ -2249,6 +2485,7 @@ class KtoraTravelGame {
     // 5. Obstacle collisions
     if (this.stage) {
       for (const obs of this.stage.obstacles) {
+        if (obs.isBarricade && obs.hit) continue;
         if (Math.hypot(v.x - obs.x, v.z - obs.z) < obs.radius + 0.82) {
           if (obs.isCone) {
             if (!obs.hit) {
@@ -2261,6 +2498,27 @@ class KtoraTravelGame {
                 cooldownSec: 5.0,
                 displaySec: 3.8,
               });
+            }
+          } else if (obs.isBarricade) {
+            // Real-time barricade ram! Smashes through with speed loss & armor-mitigated hull hit!
+            obs.hit = true;
+            const armorReduce = Math.max(0.25, 1 - this.inventory.upgrades.armor * 0.25);
+            const dmg = Math.round(9 * armorReduce);
+            v.hull = Math.max(0, v.hull - dmg);
+            v.speed *= 0.62;
+            v.shakeTimer = 0.32;
+            this.combat.damageFlash = 0.38;
+            this.audio.play('damage');
+            this.devLog.log('DMG', `バリケード強行突破: 車体-${dmg} -> ${Math.round(v.hull)}/${v.maxHull}`, 'dmg');
+            this.speakHaruka(`バリケードを強行突破！（車体 -${dmg}）このまま振り切ろう！`, {
+              mood: 'surprised',
+              category: 'barricade_ram',
+              cooldownSec: 5.0,
+              displaySec: 4.0,
+            });
+            if (v.hull <= 0) {
+              this.triggerEnd(false, '略奪者バリケード強行突破による車体大破');
+              return;
             }
           } else {
             const armorReduce = 1 - this.inventory.upgrades.armor * 0.18;
@@ -3297,6 +3555,10 @@ class KtoraTravelGame {
       this.vehicle.clutch >= DRIVETRAIN_CONSTANTS.clutchShiftMinPedal ||
       this.keys.has('Space') ||
       (this.lastGpClutch ?? 0) >= DRIVETRAIN_CONSTANTS.clutchShiftMinPedal;
+    const activeEv = this.activeRoadsideEvent;
+    const roadsidePrompt = activeEv && !activeEv.resolved
+      ? (this.phase === 'onfoot' ? activeEv.promptOnFoot : activeEv.promptDriving)
+      : '';
     this.ui.updateHud({
       phase: this.phase,
       day: this.day,
@@ -3312,6 +3574,7 @@ class KtoraTravelGame {
       enemiesRemaining,
       cratesRemaining,
       canDismount: this.canDismountNow(),
+      roadsidePrompt,
       clutchReady,
       hasSnorkel: (this.inventory.upgrades.snorkel || 0) > 0,
       tutorialStep: this.tutorial.step,
@@ -3333,7 +3596,15 @@ class KtoraTravelGame {
           tutorialStep: self.tutorial.step,
           weather: self.weather,
           vehicle: { ...self.vehicle },
+          roadsideEvents: (self.roadsideEvents || []).map((e) => ({ kind: e.kind, z: e.z, isTrap: e.isTrap, resolved: e.resolved })),
+          unlockedTips: self.tips ? self.tips.getUnlockedCount() : 0,
         };
+      },
+      unlockTip(id) {
+        self.unlockTip(id);
+      },
+      toggleTips(force) {
+        self.toggleTips(force);
       },
       startGame(skipTut = false) {
         self.startNewGame(skipTut);

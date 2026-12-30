@@ -123,6 +123,15 @@ export function attemptGearShift(v, targetGear, mode = 'real_mt', clutchPedalOve
     }
   }
 
+  if (prevGear >= 1) v.lastForwardGear = prevGear;
+  if (targetGear >= 1) {
+    const refGear = prevGear >= 1 ? prevGear : (v.lastForwardGear || 0);
+    if (refGear >= 1 && targetGear > refGear) v.lastShiftDir = 1; // Upshift
+    else if (refGear >= 1 && targetGear < refGear) v.lastShiftDir = -1; // Downshift
+    else v.lastShiftDir = 0;
+    v.lastForwardGear = targetGear;
+  }
+
   v.gear = targetGear;
   return { shifted: true, grind: false, prevGear, newGear: targetGear };
 }
@@ -285,21 +294,23 @@ export function stepVehiclePhysics(v, inputs, dt) {
 
       if (justEngaged && !revMatchChecked) {
         revMatchChecked = true;
+        const isUpshift = v.lastShiftDir === 1;
+        v.lastShiftDir = 0;
         const slipRpm = Math.abs(deltaOmega * RAD_TO_RPM);
         const projectedRpm = transInputOmega * RAD_TO_RPM;
         if (projectedRpm > overRevRpm) {
           v.revMatchQuality = 'overrev';
-          v.revMatchTimer = 2.0;
+          v.revMatchTimer = 2.6;
           events.revMatchEvent = 'overrev';
           v.shakeTimer = Math.max(v.shakeTimer, 0.35);
           events.overRevDamage += 6;
-        } else if (slipRpm < 450 && Math.abs(speed) > 4.2) {
+        } else if (!isUpshift && slipRpm < 450 && Math.abs(speed) > 4.2) {
           v.revMatchQuality = 'perfect';
-          v.revMatchTimer = 1.6;
+          v.revMatchTimer = 2.4;
           events.revMatchEvent = 'perfect';
-        } else if (slipRpm > 1800 && deltaOmega < 0) {
+        } else if (!isUpshift && slipRpm > 1800 && deltaOmega < 0) {
           v.revMatchQuality = 'rough';
-          v.revMatchTimer = 1.4;
+          v.revMatchTimer = 2.4;
           events.revMatchEvent = 'rough';
           v.shakeTimer = Math.max(v.shakeTimer, 0.18);
         }
@@ -524,6 +535,8 @@ export function createInitialVehicleState() {
     lugShudder: 0,
     revMatchQuality: 'none',
     revMatchTimer: 0,
+    lastForwardGear: 0,
+    lastShiftDir: 0,
     gearGrindFlash: 0,
     shakeTimer: 0,
     fuel: 100,
