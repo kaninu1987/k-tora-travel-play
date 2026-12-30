@@ -2319,6 +2319,108 @@ class KtoraTravelGame {
     }
   }
 
+  /**
+   * Resolves 2D capsule collisions against stage buildings (AABB), boulders/poles (circles),
+   * the player's own Kei Truck (oriented rectangle), and outer valley bounds.
+   */
+  resolveOnFootCollision(x, z, radius = 0.44, includeTruck = true) {
+    let px = x;
+    let pz = z;
+
+    // 1. Stage buildings, boulders, poles, and Torii pillars
+    const colliders = this.stage?.colliders;
+    if (colliders) {
+      for (const col of colliders) {
+        if (col.type === 'box') {
+          const cx = Math.max(col.minX, Math.min(col.maxX, px));
+          const cz = Math.max(col.minZ, Math.min(col.maxZ, pz));
+          const dx = px - cx;
+          const dz = pz - cz;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < radius * radius) {
+            if (distSq > 1e-6) {
+              const d = Math.sqrt(distSq);
+              px += (dx / d) * (radius - d);
+              pz += (dz / d) * (radius - d);
+            } else {
+              // Deep inside box: push out to nearest face
+              const dl = Math.abs(px - col.minX);
+              const dr = Math.abs(col.maxX - px);
+              const dt = Math.abs(pz - col.minZ);
+              const db = Math.abs(col.maxZ - pz);
+              const m = Math.min(dl, dr, dt, db);
+              if (m === dl) px = col.minX - radius;
+              else if (m === dr) px = col.maxX + radius;
+              else if (m === dt) pz = col.minZ - radius;
+              else pz = col.maxZ + radius;
+            }
+          }
+        } else if (col.type === 'circle') {
+          const dx = px - col.x;
+          const dz = pz - col.z;
+          const minDist = col.r + radius;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < minDist * minDist && distSq > 1e-6) {
+            const d = Math.sqrt(distSq);
+            px = col.x + (dx / d) * minDist;
+            pz = col.z + (dz / d) * minDist;
+          }
+        }
+      }
+    }
+
+    // 2. Player's Kei Truck oriented bounding box (halfWidth=0.85m, halfLength=1.82m)
+    if (includeTruck && this.vehicle) {
+      const v = this.vehicle;
+      const dx = px - v.x;
+      const dz = pz - v.z;
+      const cosH = Math.cos(v.heading);
+      const sinH = Math.sin(v.heading);
+      // Transform into truck-local space
+      let lx = dx * cosH - dz * sinH;
+      let lz = dx * sinH + dz * cosH;
+      const hw = 0.86;
+      const hl = 1.84;
+      const cx = Math.max(-hw, Math.min(hw, lx));
+      const cz = Math.max(-hl, Math.min(hl, lz));
+      const ex = lx - cx;
+      const ez = lz - cz;
+      const dSq = ex * ex + ez * ez;
+      if (dSq < radius * radius) {
+        if (dSq > 1e-6) {
+          const d = Math.sqrt(dSq);
+          lx += (ex / d) * (radius - d);
+          lz += (ez / d) * (radius - d);
+        } else {
+          const dl = Math.abs(lx + hw);
+          const dr = Math.abs(hw - lx);
+          const df = Math.abs(lz + hl);
+          const db = Math.abs(hl - lz);
+          const m = Math.min(dl, dr, df, db);
+          if (m === dl) lx = -hw - radius;
+          else if (m === dr) lx = hw + radius;
+          else if (m === df) lz = -hl - radius;
+          else lz = hl + radius;
+        }
+        px = v.x + lx * cosH + lz * sinH;
+        pz = v.z - lx * sinH + lz * cosH;
+      }
+    }
+
+    // 3. Soft valley outer safety limits (steep mountain slope sliding handles normal containment)
+    if (this.stage) {
+      const minZ = this.stage.goalZ - 8;
+      if (pz > 16) pz = 16;
+      if (pz < minZ) pz = minZ;
+      const cx = this.stage.getRoadCorridor(pz).centerX;
+      const maxOffset = 26;
+      if (px < cx - maxOffset) px = cx - maxOffset;
+      if (px > cx + maxOffset) px = cx + maxOffset;
+    }
+
+    return { x: px, z: pz };
+  }
+
   stepOnFoot(dt) {
     const c = this.combat;
     if (c.fireCooldown > 0) c.fireCooldown = Math.max(0, c.fireCooldown - dt);
@@ -2446,8 +2548,46 @@ class KtoraTravelGame {
     const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + gp.moveX + this.touchMove.x;
     const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.adsActive;
     const moveSpeed = this.adsActive ? 3.2 : sprinting ? 8.0 : 5.4;
-    c.x += (-Math.sin(c.yaw) * fwd + Math.cos(c.yaw) * strafe) * moveSpeed * dt;
-    c.z += (-Math.cos(c.yaw) * fwd - Math.sin(c.yaw) * strafe) * moveSpeed * dt;
+
+    // 1. Sample exact 3D ground height & local slope gradient (left/right mountain embankments!)
+    const sampleY = (x, z) => (this.stage?.getGroundY ? this.stage.getGroundY(x, z) : this.stage ? this.stage.getElevation(x, z).y : 0);
+    const eps = 0.45;
+    const dhdx = (sampleY(c.x + eps, c.z) - sampleY(c.x - eps, c.z)) / (2 * eps);
+    const dhdz = (sampleY(c.x, c.z + eps) - sampleY(c.x, c.z - eps)) / (2 * eps);
+    const slopeMag = Math.hypot(dhdx, dhdz);
+
+    let vx = (-Math.sin(c.yaw) * fwd + Math.cos(c.yaw) * strafe) * moveSpeed;
+    let vz = (-Math.cos(c.yaw) * fwd - Math.sin(c.yaw) * strafe) * moveSpeed;
+
+    // 2. Physical Steep-Slope Sliding (急斜面では足が滑って登れず自然に滑り落ちる!)
+    let slidingOnSlope = false;
+    if (slopeMag > 0.36) {
+      const ux = dhdx / slopeMag; // steepest uphill unit vector
+      const uz = dhdz / slopeMag;
+      const uphillDot = vx * ux + vz * uz;
+      const resist = Math.max(0, Math.min(1, (slopeMag - 0.36) / 0.16)); // full uphill cancel by ~27 deg
+      if (uphillDot > 0) {
+        vx -= ux * uphillDot * resist;
+        vz -= uz * uphillDot * resist;
+      }
+      if (slopeMag > 0.42) {
+        slidingOnSlope = true;
+        const slideSpeed = Math.min(9.5, (slopeMag - 0.40) * 16.5);
+        vx -= ux * slideSpeed;
+        vz -= uz * slideSpeed;
+        if (Math.random() < dt * 10) {
+          this.smoke.spawn(c.x, sampleY(c.x, c.z) + 0.12, c.z, '#8c7a62', 0.45, 0.35, 0.55);
+        }
+      }
+    }
+
+    c.x += vx * dt;
+    c.z += vz * dt;
+
+    // 3. Solid 3D collisions against buildings, boulders, poles, Torii pillars, and the Kei Truck!
+    const resolved = this.resolveOnFootCollision(c.x, c.z, 0.44, true);
+    c.x = resolved.x;
+    c.z = resolved.z;
 
     // Smooth ADS FOV zoom (70 -> 48 deg)
     const targetFov = this.adsActive ? 48 : 70;
@@ -2456,14 +2596,15 @@ class KtoraTravelGame {
       this.camera.updateProjectionMatrix();
     }
 
-    const elev = this.stage ? this.stage.getElevation(c.x, c.z) : { y: 0 };
-    c.y = elev.y + 1.55;
+    const groundY = sampleY(c.x, c.z);
+    const targetEyeY = groundY + 1.55;
+    c.y = Number.isFinite(c.y) ? c.y + (targetEyeY - c.y) * Math.min(1, dt * 18) : targetEyeY;
     if (this.xr?.active) {
       this.xr.syncRigToSeat(this.truckRig.root, { x: c.x, y: c.y, z: c.z, yaw: c.yaw });
     } else {
       this.camera.position.set(c.x, c.y, c.z);
       this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.set(c.pitch, c.yaw, 0);
+      this.camera.rotation.set(c.pitch, c.yaw, slidingOnSlope ? Math.sin(this.simTime * 18) * 0.025 : 0);
     }
 
     // Smooth 3D Revolver Positioning (True centered ADS iron sights vs Hip-fire + Heavy Recoil Kick!)
@@ -2533,9 +2674,11 @@ class KtoraTravelGame {
           e.mesh.position.x += (dx / dist) * e.speed * dt;
           e.mesh.position.z += (dz / dist) * e.speed * dt;
         }
-        // Keep enemy grounded on hills/slopes so it can NEVER sink underground and attack invisibly!
-        const eElev = this.stage.getElevation(e.mesh.position.x, e.mesh.position.z);
-        e.mesh.position.y = eElev.y;
+        // Keep enemy outside buildings/truck and grounded on exact 3D terrain!
+        const eRes = this.resolveOnFootCollision(e.mesh.position.x, e.mesh.position.z, 0.55, true);
+        e.mesh.position.x = eRes.x;
+        e.mesh.position.z = eRes.z;
+        e.mesh.position.y = sampleY(e.mesh.position.x, e.mesh.position.z);
 
         e.attackCooldown -= dt;
         const attackRange = e.kind === 'boar' ? 2.5 : e.kind === 'raider' ? 16 : 18;
