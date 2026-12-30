@@ -577,4 +577,74 @@ export class GameAudio {
     osc.start(now);
     osc.stop(now + 0.055);
   }
+
+  /**
+   * Procedural metallic revolver mechanical sounds:
+   *  - 'open': cylinder release latch + swing out
+   *  - 'eject': ejector rod push + spent brass casings clinking on ground
+   *  - 'load': speedloader brass cartridges clicking into chambers
+   *  - 'close': crisp steel cylinder lock snap
+   */
+  playRevolverAction(stage, shellCount = 4) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+
+    const metallicPing = (t, freq, endFreq, dur, vol, type = 'triangle') => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(60, endFreq), t + dur);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    };
+
+    if (stage === 'open') {
+      metallicPing(now, 1150, 520, 0.055, 0.16, 'triangle');
+      metallicPing(now + 0.055, 680, 310, 0.075, 0.14, 'sawtooth');
+    } else if (stage === 'eject') {
+      // Ejector rod slide click
+      metallicPing(now, 880, 420, 0.06, 0.16, 'sawtooth');
+      // Cascading spent brass shell clinks hitting pavement
+      const count = Math.max(1, Math.min(6, shellCount));
+      for (let i = 0; i < count; i++) {
+        const delay = 0.18 + i * 0.055 + Math.random() * 0.03;
+        const baseF = 3400 + Math.random() * 900;
+        metallicPing(now + delay, baseF, baseF * 0.92, 0.09, 0.09, 'sine');
+        metallicPing(now + delay + 0.09, baseF * 1.04, baseF * 0.96, 0.06, 0.05, 'sine');
+      }
+    } else if (stage === 'load') {
+      for (let i = 0; i < 3; i++) {
+        metallicPing(now + i * 0.065, 1380 + i * 140, 720, 0.048, 0.12, 'triangle');
+      }
+    } else if (stage === 'close') {
+      // Cylinder spin ratchet + crisp heavy snap
+      metallicPing(now, 960, 780, 0.035, 0.11, 'triangle');
+      metallicPing(now + 0.04, 1520, 420, 0.09, 0.22, 'sawtooth');
+    }
+  }
+
+  playEnemyShot() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.14);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
 }

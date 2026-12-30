@@ -486,30 +486,216 @@ export function buildTruckRig(templates) {
 
 export function buildWeaponViewmodel() {
   const group = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: '#2b3138', roughness: 0.45, metalness: 0.7 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.7 });
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.52, 10), bodyMat);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#64748b',
+    roughness: 0.30,
+    metalness: 0.74,
+  });
+  const darkSteelMat = new THREE.MeshStandardMaterial({
+    color: '#374151',
+    roughness: 0.40,
+    metalness: 0.68,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: '#6b3f20',
+    roughness: 0.72,
+    metalness: 0.05,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#e5b94c',
+    roughness: 0.25,
+    metalness: 0.92,
+  });
+  const spentBrassMat = new THREE.MeshStandardMaterial({
+    color: '#5c4b2a',
+    roughness: 0.58,
+    metalness: 0.65,
+  });
+  const tritiumMat = new THREE.MeshBasicMaterial({ color: '#4ade80' });
+
+  // Main frame (receiver + top strap)
+  const frameLower = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.068, 0.13), steelMat);
+  frameLower.position.set(0, 0.008, -0.02);
+  const topStrap = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.015, 0.125), steelMat);
+  topStrap.position.set(0, 0.068, -0.025);
+  group.add(frameLower, topStrap);
+
+  // Heavy ribbed 6-inch barrel + underlug
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0165, 0.255, 8), steelMat);
   barrel.rotation.x = Math.PI / 2;
-  barrel.position.set(0, 0.02, -0.24);
+  barrel.position.set(0, 0.052, -0.21);
+  const barrelRib = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.245), darkSteelMat);
+  barrelRib.position.set(0, 0.067, -0.205);
+  const underlug = new THREE.Mesh(new THREE.BoxGeometry(0.021, 0.024, 0.225), darkSteelMat);
+  underlug.position.set(0, 0.031, -0.195);
+  const bore = new THREE.Mesh(
+    new THREE.CircleGeometry(0.0085, 10),
+    new THREE.MeshBasicMaterial({ color: '#05070a' })
+  );
+  bore.position.set(0, 0.052, -0.339);
+  bore.rotation.y = Math.PI;
+  group.add(barrel, barrelRib, underlug, bore);
 
-  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.075, 0.24), bodyMat);
-  receiver.position.set(0, -0.01, -0.02);
+  // Rear iron sight (notched) + Front glowing tritium sight post (aligned along x=0, y=0.086)
+  const rearSightL = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.013, 0.016), darkSteelMat);
+  rearSightL.position.set(-0.009, 0.081, 0.032);
+  const rearSightR = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.013, 0.016), darkSteelMat);
+  rearSightR.position.set(0.009, 0.081, 0.032);
+  const frontPost = new THREE.Mesh(new THREE.BoxGeometry(0.0055, 0.016, 0.018), darkSteelMat);
+  frontPost.position.set(0, 0.081, -0.322);
+  const frontDot = new THREE.Mesh(new THREE.BoxGeometry(0.0042, 0.0042, 0.005), tritiumMat);
+  frontDot.position.set(0, 0.086, -0.312);
+  group.add(rearSightL, rearSightR, frontPost, frontDot);
 
-  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.085, 0.22), woodMat);
-  stock.position.set(0, -0.04, 0.16);
+  // Swing-out 6-shot Cylinder Pivot (swings out to the left on reload!)
+  const cylinderPivot = new THREE.Group();
+  cylinderPivot.position.set(-0.024, 0.016, -0.028);
+  const cylinderMesh = new THREE.Group();
+  cylinderMesh.position.set(0.024, 0.022, 0);
+
+  const cylBody = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.068, 12), darkSteelMat);
+  cylBody.rotation.x = Math.PI / 2;
+  cylinderMesh.add(cylBody);
+
+  // 6 visible brass cartridge rims in the cylinder chambers
+  const chamberRounds = [];
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    const roundMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.0062, 0.0062, 0.072, 8), brassMat.clone());
+    roundMesh.rotation.x = Math.PI / 2;
+    roundMesh.position.set(Math.sin(ang) * 0.0155, Math.cos(ang) * 0.0155, 0.003);
+    cylinderMesh.add(roundMesh);
+    chamberRounds.push(roundMesh);
+  }
+
+  // Ejector rod attached to cylinder crane
+  const ejectorRod = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.095, 8), steelMat);
+  ejectorRod.rotation.x = Math.PI / 2;
+  ejectorRod.position.set(0, 0, -0.068);
+  cylinderMesh.add(ejectorRod);
+
+  cylinderPivot.add(cylinderMesh);
+  group.add(cylinderPivot);
+
+  // Exposed Hammer (cocks back and drops on shot)
+  const hammerPivot = new THREE.Group();
+  hammerPivot.position.set(0, 0.046, 0.044);
+  const hammerSpur = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.026, 0.022), darkSteelMat);
+  hammerSpur.position.set(0, 0.012, 0.008);
+  hammerSpur.rotation.x = -0.35;
+  hammerPivot.add(hammerSpur);
+  group.add(hammerPivot);
+
+  // Trigger guard & walnut grip
+  const guard = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.004, 6, 12, Math.PI * 1.15), darkSteelMat);
+  guard.position.set(0, -0.025, -0.005);
+  guard.rotation.y = Math.PI / 2;
+  guard.rotation.z = Math.PI * 0.9;
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.115, 0.046), woodMat);
+  grip.position.set(0, -0.062, 0.062);
+  grip.rotation.x = 0.34;
+  group.add(guard, grip);
+
+  // Exact muzzle tip anchor & multi-plane star muzzle flash (aligned 1:1 with barrel bore!)
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.position.set(0, 0.052, -0.345);
+  group.add(muzzlePoint);
 
   const flashMat = new THREE.MeshBasicMaterial({
-    color: '#ffe07a',
+    color: '#ffe484',
     transparent: true,
     opacity: 0,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
-  const muzzleFlash = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), flashMat);
-  muzzleFlash.position.set(0, 0.02, -0.52);
+  const muzzleFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), flashMat);
+  muzzleFlash.scale.set(1.0, 1.0, 2.2);
+  muzzleFlash.position.copy(muzzlePoint.position);
+  muzzleFlash.position.z -= 0.04;
+  group.add(muzzleFlash);
 
-  group.add(barrel, receiver, stock, muzzleFlash);
+  const muzzleLight = new THREE.PointLight('#ffbe55', 0, 5.5);
+  muzzleLight.position.copy(muzzlePoint.position);
+  group.add(muzzleLight);
+
   group.visible = false;
-  return { group, muzzleFlash };
+  return {
+    group,
+    muzzlePoint,
+    muzzleFlash,
+    muzzleLight,
+    cylinderPivot,
+    cylinderMesh,
+    ejectorRod,
+    hammerPivot,
+    chamberRounds,
+    brassColor: brassMat.color.clone(),
+    spentColor: spentBrassMat.color.clone(),
+  };
+}
+
+/**
+ * Physical 3D spent brass shell casings ejected from the revolver cylinder during reload!
+ */
+export function createShellCasingSystem(scene) {
+  const casings = [];
+  const geo = new THREE.CylinderGeometry(0.0065, 0.0072, 0.036, 7);
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#e6be53',
+    roughness: 0.24,
+    metalness: 0.94,
+  });
+
+  return {
+    eject(originWorld, cameraQuat, count = 4) {
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cameraQuat);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cameraQuat);
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cameraQuat);
+      const n = Math.max(1, Math.min(6, count));
+      for (let i = 0; i < n; i++) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(originWorld);
+        mesh.position.addScaledVector(right, -0.02 + (Math.random() - 0.5) * 0.04);
+        mesh.position.addScaledVector(up, (Math.random() - 0.5) * 0.03);
+        mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+        scene.add(mesh);
+        const vel = new THREE.Vector3()
+          .addScaledVector(right, -0.75 - Math.random() * 0.75)
+          .addScaledVector(up, 0.9 + Math.random() * 0.75)
+          .addScaledVector(fwd, -0.35 - Math.random() * 0.45);
+        casings.push({
+          mesh,
+          vel,
+          spin: new THREE.Vector3((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18),
+          life: 2.8,
+          floorY: originWorld.y - 1.38,
+        });
+      }
+    },
+    update(dt) {
+      for (let i = casings.length - 1; i >= 0; i--) {
+        const c = casings[i];
+        c.life -= dt;
+        if (c.life <= 0) {
+          scene.remove(c.mesh);
+          casings.splice(i, 1);
+          continue;
+        }
+        c.vel.y -= 9.8 * dt;
+        c.mesh.position.addScaledVector(c.vel, dt);
+        c.mesh.rotation.x += c.spin.x * dt;
+        c.mesh.rotation.y += c.spin.y * dt;
+        c.mesh.rotation.z += c.spin.z * dt;
+        if (c.mesh.position.y < c.floorY) {
+          c.mesh.position.y = c.floorY;
+          c.vel.y = Math.abs(c.vel.y) * 0.32;
+          c.vel.x *= 0.6;
+          c.vel.z *= 0.6;
+          c.spin.multiplyScalar(0.5);
+        }
+      }
+    },
+  };
 }
 
 function createWaypointBeacon() {
