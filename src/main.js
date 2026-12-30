@@ -394,13 +394,13 @@ class KtoraTravelGame {
         mode,
         ign: '[Y]ボタン',
         hb: '[B]ボタン',
-        clutch: '[LB](全踏み) / Rスティック下(半クラ)',
-        clutchShift: '[LB]を押しながら',
+        clutch: 'Rスティック下(0〜100%アナログ)',
+        clutchShift: 'Rスティックを下へ倒しながら',
         halfClutch: 'Rスティックを半分下へ倒す',
         gas: '[RT]トリガー',
         brake: '[LT]トリガー',
-        shift1: '[LB]を押しながら [RB]',
-        shift2: '[LB]を押しながら [RB]',
+        shift1: 'Rスティック下＋[RB]',
+        shift2: 'Rスティック下＋[RB]',
         shiftSeqUp: '[RB]ボタン',
         fourWd: '[十字▲]',
         inv: '[十字◀]',
@@ -518,7 +518,7 @@ class KtoraTravelGame {
       const c = this.getCtrl();
       this.speakHaruka(
         mode === 'real_mt'
-          ? `リアルMT（Hパターン）に切替！${c.clutchShift}${c.mode === 'gamepad' ? ' [RB]UP / [X]DN で本格シフト！' : ' ギアを入れて本格シフト！'}`
+          ? `リアルMT（Hパターン）に切替！${c.clutchShift}${c.mode === 'gamepad' ? ' [RB]UP / [LB・X]DN で本格シフト！' : ' ギアを入れて本格シフト！'}`
           : `簡易シーケンシャルに切替！${c.shiftSeqUp} / ${c.mode === 'gamepad' ? '[LB・X]' : c.mode === 'touch' ? '「▼ DN」' : '[Q]'} で自動クラッチ変速できるよ！`,
         { mood: 'happy', category: 'mode_switch', cooldownSec: 2.0, displaySec: 4.5 }
       );
@@ -2043,18 +2043,16 @@ class KtoraTravelGame {
       return { steer: 0, gas: null, brake: null, clutch: null, moveX: lx, moveY: -ly, lookX: rx, lookY: ry };
     }
 
-    // Driving mode full gamepad map:
-    // Real MT: L-Stick = Steer | RT = Gas | LT = Brake | LB = Full Clutch | R-Stick Down = Analog Half-Clutch | RB = Shift Up | X = Shift Down
-    // Assist Seq: L-Stick = Steer | RT = Gas | LT = Brake | RB = Shift Up | LB or X = Shift Down (paddle-shift!)
-    // Y / Start = Ignition | B = Handbrake | A = Dismount / Interact | D-Pad: Up = 4WD | Down = Headlights | Left = Inventory | Right = Radio | Select = Camera
-    const isSeq = this.transmissionMode === 'assist_seq';
-    const lbClutch = !isSeq && gp.buttons[4]?.pressed ? 1.0 : 0;
+    // Driving mode full gamepad map (unified paddle-shift across Real MT & Assist Seq!):
+    // L-Stick = Steer | RT = Gas | LT = Brake | R-Stick Down = Analog Clutch (0..100%: half-clutch & full-clutch!)
+    // RB = Shift Up | LB or X = Shift Down | Y / Start = Ignition | B = Handbrake | A = Roadside Event / Dismount
+    // D-Pad: Up = 4WD | Down = Headlights | Left = Inventory | Right = Radio | Select = Camera
     const analogStickClutch = ry > 0.08 ? Math.min(1, ry) : 0;
-    const clutchVal = Math.max(lbClutch, analogStickClutch);
+    const clutchVal = analogStickClutch;
     this.lastGpClutch = clutchVal;
 
     if (justPressed(5)) this.shiftSequential(1);                  // RB = Shift Up
-    if (justPressed(2) || (isSeq && justPressed(4))) this.shiftSequential(-1); // X (or LB in assist_seq!) = Shift Down
+    if (justPressed(4) || justPressed(2)) this.shiftSequential(-1); // LB or X = Shift Down (both Real MT & Assist Seq!)
     if (justPressed(3) || justPressed(9)) this.toggleIgnition(); // Y / Start
     if (justPressed(1)) this.toggleHandbrake();                  // B
     if (justPressed(0) && this.dismountLockTimer <= 0 && this.phase === 'driving') {
