@@ -172,6 +172,21 @@ export class GameUiOverlay {
     });
     document.getElementById('btn-close-tips')?.addEventListener('click', () => this.cb.onToggleTips?.(false));
     document.getElementById('tips-toast')?.addEventListener('click', () => this.cb.onToggleTips?.(true));
+    document.getElementById('btn-title-ctrl')?.addEventListener('click', () => this.cb.onToggleCtrlSettings?.(true));
+    document.getElementById('btn-ctrl-open')?.addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      this.cb.onToggleCtrlSettings?.();
+    });
+    document.getElementById('btn-close-ctrl')?.addEventListener('click', () => this.cb.onToggleCtrlSettings?.(false));
+    for (const btn of document.querySelectorAll('[data-ctrl-clutch]')) {
+      btn.addEventListener('click', () => this.cb.onSetMode?.(btn.dataset.ctrlClutch));
+    }
+    for (const btn of document.querySelectorAll('[data-vr-shift]')) {
+      btn.addEventListener('click', () => this.cb.onSetVrPref?.('shiftStyle', btn.dataset.vrShift));
+    }
+    for (const btn of document.querySelectorAll('[data-vr-steer]')) {
+      btn.addEventListener('click', () => this.cb.onSetVrPref?.('steerStyle', btn.dataset.vrSteer));
+    }
     document.getElementById('btn-restart')?.addEventListener('click', () => this.cb.onRestart());
     // DEV-ONLY: Remove before commercial release
     document.getElementById('btn-dev-log')?.addEventListener('click', (e) => {
@@ -626,8 +641,20 @@ export class GameUiOverlay {
     arrowEl.style.transform = `rotate(${((relAngleRad * 180) / Math.PI).toFixed(1)}deg)`;
   }
 
-  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false, merchantActive = false, tipsOpen = false) {
-    const modalBusy = inventoryOpen || encounterActive || storyActive || merchantActive || tipsOpen;
+  setCtrlSettingsUi(transmissionMode, vrPrefs) {
+    for (const btn of document.querySelectorAll('[data-ctrl-clutch]')) {
+      btn.classList.toggle('active', btn.dataset.ctrlClutch === transmissionMode);
+    }
+    for (const btn of document.querySelectorAll('[data-vr-shift]')) {
+      btn.classList.toggle('active', btn.dataset.vrShift === (vrPrefs?.shiftStyle || 'hybrid'));
+    }
+    for (const btn of document.querySelectorAll('[data-vr-steer]')) {
+      btn.classList.toggle('active', btn.dataset.vrSteer === (vrPrefs?.steerStyle || 'hybrid'));
+    }
+  }
+
+  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false, merchantActive = false, tipsOpen = false, ctrlOpen = false) {
+    const modalBusy = inventoryOpen || encounterActive || storyActive || merchantActive || tipsOpen || ctrlOpen;
     this.titleEl.classList.toggle('hidden', screen !== 'title');
     this.hudTopEl.classList.toggle('hidden', screen !== 'playing');
     this.dialogueEl.classList.toggle('hidden', screen !== 'playing' || phase === 'route_select' || modalBusy);
@@ -640,12 +667,13 @@ export class GameUiOverlay {
     this.invModalEl.classList.toggle('hidden', screen !== 'playing' || !inventoryOpen);
     this.routeModalEl.classList.toggle(
       'hidden',
-      screen !== 'playing' || phase !== 'route_select' || storyActive || merchantActive || inventoryOpen || tipsOpen
+      screen !== 'playing' || phase !== 'route_select' || storyActive || merchantActive || inventoryOpen || tipsOpen || ctrlOpen
     );
     this.encounterModalEl.classList.toggle('hidden', screen !== 'playing' || !encounterActive);
     document.getElementById('story-modal')?.classList.toggle('hidden', screen !== 'playing' || !storyActive);
     document.getElementById('merchant-modal')?.classList.toggle('hidden', screen !== 'playing' || !merchantActive);
     document.getElementById('tips-modal')?.classList.toggle('hidden', !tipsOpen);
+    document.getElementById('ctrl-modal')?.classList.toggle('hidden', !ctrlOpen);
     this.endModalEl.classList.toggle('hidden', screen !== 'gameover' && screen !== 'victory');
   }
 

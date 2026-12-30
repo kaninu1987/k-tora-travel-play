@@ -94,7 +94,11 @@ export class WebXrManager {
     this.prevButtons = {};
     this.onStateChange = null;
 
-    // Physical cockpit grab state
+    // Physical cockpit grab state & user customization prefs
+    this.vrPrefs = {
+      shiftStyle: 'hybrid', // 'hybrid' (3D H-shifter + A/B) | 'buttons' (A/B one-button only)
+      steerStyle: 'hybrid', // 'hybrid' (3D wheel grab + stick) | 'stick' (stick only)
+    };
     this.vrGrabSteer = 0; // -1 (right) .. +1 (left), matching game steer convention
     this.vrGrabbingWheel = false;
     this.hands = [0, 1].map((idx) => {
@@ -110,10 +114,13 @@ export class WebXrManager {
         mesh,
         handedness: idx === 0 ? 'left' : 'right',
         connected: false,
-        grabTarget: null, // 'wheel' | 'shifter' | 'handbrake' | null
+        grabTarget: null, // 'wheel' | 'shifter' | 'handbrake' | 'door' | 'radio' | null
         lastWheelAngle: 0,
         hbStartY: 0,
         hbTriggered: false,
+        doorHoldTime: 0,
+        doorTriggered: false,
+        radioTriggered: false,
         lastShiftedGear: null,
       };
       ctrl.addEventListener('connected', (e) => {
@@ -216,11 +223,22 @@ export class WebXrManager {
     this.vrRig.quaternion.copy(truckRoot.quaternion);
   }
 
+  setVrPrefs(prefs) {
+    if (!prefs) return;
+    if (prefs.shiftStyle === 'hybrid' || prefs.shiftStyle === 'buttons') {
+      this.vrPrefs.shiftStyle = prefs.shiftStyle;
+    }
+    if (prefs.steerStyle === 'hybrid' || prefs.steerStyle === 'stick') {
+      this.vrPrefs.steerStyle = prefs.steerStyle;
+    }
+  }
+
   /**
-   * Evaluates 3D physical cockpit grabs (Steering Wheel, 5MT H-Shifter, Handbrake)
-   * alongside Trigger Gas/Brake, Omni-Directional Thumbstick Clutch, and Button fallbacks.
+   * Evaluates 3D physical cockpit grabs (Steering Wheel, 5MT H-Shifter, Handbrake,
+   * Driver Door Handle, Cassette Radio Deck) alongside Trigger Gas/Brake,
+   * Omni-Directional Thumbstick Clutch, and Button fallbacks.
    */
-  pollXrControllers(callbacks, truckRig = null) {
+  pollXrControllers(callbacks, truckRig = null, dt = 0.016) {
     const out = { steer: 0, gas: null, brake: null, clutch: null, isGrabSteer: false };
     if (!this.active || !this.session) return out;
 
@@ -238,9 +256,11 @@ export class WebXrManager {
       }
     }
 
-    // --- 1. Physical 3D Cockpit Grab Interactions (Wheel / H-Shifter / Handbrake) ---
+    // --- 1. Physical 3D Cockpit Grab Interactions (Wheel / H-Shifter / Handbrake / Door / Radio) ---
     let wheelDeltaSum = 0;
     let wheelHandCount = 0;
+    const allowWheelGrab = this.vrPrefs.steerStyle !== 'stick';
+    const allowShifterGrab = this.vrPrefs.shiftStyle !== 'buttons';
 
     if (truckRig?.root) {
       truckRig.root.updateMatrixWorld(true);
@@ -250,11 +270,14 @@ export class WebXrManager {
       const wheelCenter = new THREE.Vector3(0.33, 1.04, -0.84);
       const shifterCenter = new THREE.Vector3(0.04, 0.87, -0.78);
       const handbrakeCenter = new THREE.Vector3(0.06, 0.72, -0.52);
+      const doorCenter = new THREE.Vector3(0.65, 0.92, -0.68);
+      const radioCenter = new THREE.Vector3(-0.02, 0.95, -0.975);
 
       for (const h of this.hands) {
         if (!h.connected) continue;
         const gp = gpByHand[h.handedness];
         const gripVal = gp?.buttons?.[1]?.value ?? 0;
+        const trigVal = gp?.buttons?.[0]?.value ?? 0;
         const gripping = gripVal > 0.55;
 
         // Animate fingers curling when squeezing grip
@@ -265,20 +288,30 @@ export class WebXrManager {
         this._tmpLocal.copy(this._tmpWorld);
         truckRig.root.worldToLocal(this._tmpLocal);
 
-        const dWheel = this._tmpLocal.distanceTo(wheelCenter);
-        const dShift = this._tmpLocal.distanceTo(shifterCenter);
+        const dWheel = allowWheelGrab ? this._tmpLocal.distanceTo(wheelCenter) : 99;
+        const dShift = allowShifterGrab ? this._tmpLocal.distanceTo(shifterCenter) : 99;
         const dHb = this._tmpLocal.distanceTo(handbrakeCenter);
+        const dDoor = this._tmpLocal.distanceTo(doorCenter);
+        const dRadio = this._tmpLocal.distanceTo(radioCenter);
 
-        // Find nearest grabbable within generous ergonomic VR reach
+        // Find nearest grabbable within ergonomic VR reach
         let hover = null;
         let bestDist = Infinity;
         if (dWheel < 0.28 && dWheel < bestDist) { hover = 'wheel'; bestDist = dWheel; }
         if (dShift < 0.22 && dShift < bestDist) { hover = 'shifter'; bestDist = dShift; }
         if (dHb < 0.22 && dHb < bestDist) { hover = 'handbrake'; bestDist = dHb; }
+        if (dDoor < 0.24 && dDoor < bestDist) { hover = 'door'; bestDist = dDoor; }
+        if (dRadio < 0.20 && dRadio < bestDist) { hover = 'radio'; bestDist = dRadio; }
 
-        if (!gripping) {
+        // Radio deck can be tapped with EITHER Grip OR Trigger!
+        const activating = hover === 'radio' ? (gripping || trigVal > 0.55) : gripping;
+
+        if (!activating) {
           h.grabTarget = null;
           h.hbTriggered = false;
+          h.doorHoldTime = 0;
+          h.doorTriggered = false;
+          h.radioTriggered = false;
           h.lastShiftedGear = null;
           h.mesh.ringMat.color.set(hover ? '#f59e0b' : '#38bdf8');
           h.mesh.ringMat.opacity = hover ? 0.85 : 0.35;
@@ -294,6 +327,11 @@ export class WebXrManager {
           } else if (hover === 'handbrake') {
             h.hbStartY = this._tmpLocal.y;
             h.hbTriggered = false;
+          } else if (hover === 'door') {
+            h.doorHoldTime = 0;
+            h.doorTriggered = false;
+          } else if (hover === 'radio') {
+            h.radioTriggered = false;
           } else if (hover === 'shifter') {
             h.lastShiftedGear = null;
           }
@@ -307,22 +345,17 @@ export class WebXrManager {
             const ang = Math.atan2(this._tmpLocal.y - wheelCenter.y, this._tmpLocal.x - wheelCenter.x);
             const delta = wrapAngleDelta(ang - h.lastWheelAngle);
             h.lastWheelAngle = ang;
-            // Looking toward -Z: counter-clockwise (+delta) turns truck LEFT (+steer)
             wheelDeltaSum += delta;
             wheelHandCount++;
           } else if (h.grabTarget === 'shifter') {
-            // Real 3D H-Pattern gate around shifterCenter (0.04, 0.87, -0.78)
-            // Truck local: +X = driver right, -X = driver left; -Z = forward, +Z = backward
             const dx = this._tmpLocal.x - shifterCenter.x;
             const dz = this._tmpLocal.z - shifterCenter.z;
             let targetGear = null;
             if (Math.abs(dz) <= 0.032) {
               targetGear = 0; // Neutral
             } else if (dz < -0.048) {
-              // Top row: 1 (left), 3 (center), 5 (right)
               targetGear = dx < -0.042 ? 1 : dx > 0.042 ? 5 : 3;
             } else if (dz > 0.048) {
-              // Bottom row: 2 (left), 4 (center), R (right)
               targetGear = dx < -0.042 ? 2 : dx > 0.042 ? -1 : 4;
             }
             if (targetGear !== null && targetGear !== h.lastShiftedGear) {
@@ -341,6 +374,18 @@ export class WebXrManager {
               callbacks.onSetHandbrake?.(false);
               pulseHaptic(gp, 0.5, 45);
             }
+          } else if (h.grabTarget === 'door' && !h.doorTriggered) {
+            // Grip & hold right door handle for 0.35s to unlatch and dismount!
+            h.doorHoldTime += dt;
+            if (h.doorHoldTime >= 0.35) {
+              h.doorTriggered = true;
+              pulseHaptic(gp, 0.75, 80);
+              callbacks.onDismount?.();
+            }
+          } else if (h.grabTarget === 'radio' && !h.radioTriggered) {
+            h.radioTriggered = true;
+            pulseHaptic(gp, 0.5, 40);
+            callbacks.onCycleRadio?.();
           }
         } else {
           h.mesh.ringMat.color.set('#38bdf8');
@@ -352,12 +397,10 @@ export class WebXrManager {
     this.vrGrabbingWheel = wheelHandCount > 0;
     if (wheelHandCount > 0) {
       const avgDelta = wheelDeltaSum / wheelHandCount;
-      // Full lock (-1..+1) across ~±1.4 rad (±80° ergonomic VR hand turn)
       this.vrGrabSteer = Math.max(-1, Math.min(1, this.vrGrabSteer + avgDelta / 1.4));
       out.steer = this.vrGrabSteer;
       out.isGrabSteer = true;
     } else {
-      // Gently self-center virtual grab wheel when released
       this.vrGrabSteer *= 0.85;
       if (Math.abs(this.vrGrabSteer) < 0.01) this.vrGrabSteer = 0;
     }
@@ -382,13 +425,11 @@ export class WebXrManager {
       if (hand === 'left') {
         if (trigger > 0.05) out.brake = trigger;
         if (!this.vrGrabbingWheel && axX !== 0) {
-          out.steer = -axX; // Fallback stick steering when hands aren't gripping the wheel
+          out.steer = -axX;
         }
-        // When gripping the wheel, Left Stick in ANY direction also acts as smooth analog clutch!
         if (this.vrGrabbingWheel && omniClutch > 0) {
           stickClutchMax = Math.max(stickClutchMax, omniClutch);
         } else if (!this.vrGrabbingWheel && grip > 0.08 && !this.hands.some((h) => h.handedness === 'left' && h.grabTarget)) {
-          // Left Grip still works as clutch when not grabbing any 3D cab control
           stickClutchMax = Math.max(stickClutchMax, grip);
         }
         if (justPressed('L_A', btnA)) callbacks.onIgnition?.();
@@ -396,7 +437,6 @@ export class WebXrManager {
         if (justPressed('L_STICK', stickClick)) callbacks.onToggle4WD?.();
       } else if (hand === 'right') {
         if (trigger > 0.05) out.gas = trigger;
-        // Right Stick in ANY direction (omni-directional magnitude!) = 0..100% smooth analog clutch!
         if (omniClutch > 0) {
           stickClutchMax = Math.max(stickClutchMax, omniClutch);
         }
@@ -410,6 +450,48 @@ export class WebXrManager {
       out.clutch = stickClutchMax;
     }
 
+    return out;
+  }
+
+  /**
+   * Reads VR controllers during On-Foot FPS exploration so VR players can walk,
+   * shoot, reload, switch weapons, interact, and board back into the Kei Truck!
+   */
+  pollXrOnFoot(callbacks) {
+    const out = { moveX: 0, moveY: 0, lookX: 0, lookY: 0, ads: false };
+    if (!this.active || !this.session) return out;
+
+    const justPressed = (key, pressed) => {
+      const prev = Boolean(this.prevButtons[key]);
+      this.prevButtons[key] = Boolean(pressed);
+      return Boolean(pressed) && !prev;
+    };
+
+    for (const src of this.session.inputSources) {
+      const gp = src.gamepad;
+      if (!gp) continue;
+      const rawX = gp.axes[2] ?? gp.axes[0] ?? 0;
+      const rawY = gp.axes[3] ?? gp.axes[1] ?? 0;
+      const axX = Math.abs(rawX) > 0.14 ? rawX : 0;
+      const axY = Math.abs(rawY) > 0.14 ? rawY : 0;
+      const trigger = gp.buttons[0]?.value ?? 0;
+      const btnA = Boolean(gp.buttons[4]?.pressed);
+      const btnB = Boolean(gp.buttons[5]?.pressed);
+
+      if (src.handedness === 'left') {
+        out.moveX = axX;
+        out.moveY = -axY;
+        if (trigger > 0.35) out.ads = true;
+        if (justPressed('OF_LX', btnA)) callbacks.onReload?.();
+        if (justPressed('OF_LY', btnB)) callbacks.onCycleWeapon?.(1);
+      } else if (src.handedness === 'right') {
+        out.lookX = axX;
+        out.lookY = axY;
+        if (justPressed('OF_RTRIG', trigger > 0.48)) callbacks.onFire?.();
+        if (justPressed('OF_RA', btnA)) callbacks.onInteractOrBoard?.();
+        if (justPressed('OF_RB', btnB)) callbacks.onCycleWeapon?.(-1);
+      }
+    }
     return out;
   }
 }
