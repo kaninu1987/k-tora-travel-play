@@ -166,6 +166,12 @@ export class GameUiOverlay {
       this.cb.onCloseMerchant();
       this.cb.onToggleInventory(true);
     });
+    document.getElementById('btn-tips-open')?.addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      this.cb.onToggleTips?.();
+    });
+    document.getElementById('btn-close-tips')?.addEventListener('click', () => this.cb.onToggleTips?.(false));
+    document.getElementById('tips-toast')?.addEventListener('click', () => this.cb.onToggleTips?.(true));
     document.getElementById('btn-restart')?.addEventListener('click', () => this.cb.onRestart());
     // DEV-ONLY: Remove before commercial release
     document.getElementById('btn-dev-log')?.addEventListener('click', (e) => {
@@ -196,7 +202,7 @@ export class GameUiOverlay {
     bindTap(this.engineBadgeEl, () => this.cb.onVirtualAction('ignite'));
     bindTap(this.shiftUpBtnEl, () => this.cb.onVirtualAction('shiftUp'));
     bindTap(this.shiftDownBtnEl, () => this.cb.onVirtualAction('shiftDown'));
-    bindTap(this.actionPromptEl, () => this.cb.onDismountOrBoard());
+    bindTap(this.actionPromptEl, () => (this.cb.onActionPrompt ? this.cb.onActionPrompt() : this.cb.onDismountOrBoard()));
     bindTap(document.getElementById('vbtn-fire'), () => this.cb.onVirtualAction('fire'));
     document.getElementById('vbtn-reload')?.addEventListener('click', () => this.cb.onVirtualAction('reload'));
 
@@ -523,9 +529,47 @@ export class GameUiOverlay {
     this.last4wdOn = on;
     if (!this.wdToggleBtn) return;
     const key = this.inputMode === 'gamepad' ? ' [▲]' : this.inputMode === 'touch' ? '' : ' [G]';
-    this.wdToggleBtn.textContent = on ? `🛞 4WD ON${key}` : `🛞 2WD${key}`;
-    this.wdToggleBtn.style.borderColor = on ? '#22c55e' : '';
-    this.wdToggleBtn.style.color = on ? '#bbf7d0' : '';
+    this.wdToggleBtn.textContent = on ? `🟢 4WD ON${key}` : `🛞 2WD${key}`;
+    this.wdToggleBtn.classList.toggle('is-4wd', Boolean(on));
+  }
+
+  setTipsUnread(count) {
+    const dot = document.getElementById('tips-unread-dot');
+    if (!dot) return;
+    if (count > 0) {
+      dot.textContent = `${count}`;
+      dot.classList.remove('hidden');
+    } else {
+      dot.classList.add('hidden');
+    }
+  }
+
+  showTipUnlockToast(tip) {
+    const el = document.getElementById('tips-toast');
+    if (!el || !tip) return;
+    el.textContent = `📖 Tipsメモ記録: ${tip.icon} ${tip.title}（[H]またはクリックで振り返り）`;
+    el.classList.remove('hidden');
+    this.tipsToastTimer = 4.6;
+  }
+
+  renderTipsArchive(tipsList, unlockedCount, totalCount) {
+    const label = document.getElementById('tips-count-label');
+    const grid = document.getElementById('tips-grid');
+    if (label) {
+      label.textContent = `解放済み: ${unlockedCount} / ${totalCount}（ゲーム中に体験した操作・現象が自動記録されます）`;
+    }
+    if (!grid) return;
+    grid.innerHTML = '';
+    for (const tip of tipsList) {
+      const card = document.createElement('div');
+      card.className = `tip-card ${tip.unlocked ? 'unlocked' : 'locked'}`;
+      card.innerHTML = tip.unlocked
+        ? `<div class="tip-card-head"><span>${tip.icon} ${tip.title}</span><span class="tip-cat">${tip.category}</span></div>
+           <div class="tip-body">${tip.body}</div>`
+        : `<div class="tip-card-head"><span>🔒 ？？？</span><span class="tip-cat">${tip.category}</span></div>
+           <div class="tip-body" style="color:#94a3b8;">旅の中でこの現象・操作を体験すると自動で記録されます。</div>`;
+      grid.appendChild(card);
+    }
   }
 
   setMutedIcon(muted) {
@@ -563,6 +607,10 @@ export class GameUiOverlay {
       this.radioToastTimer = Math.max(0, this.radioToastTimer - dt);
       if (this.radioToastTimer <= 0) this.radioToastEl.classList.add('hidden');
     }
+    if (this.tipsToastTimer > 0) {
+      this.tipsToastTimer = Math.max(0, this.tipsToastTimer - dt);
+      if (this.tipsToastTimer <= 0) document.getElementById('tips-toast')?.classList.add('hidden');
+    }
   }
 
   updateNavGuide(visible, label, distMeters, relAngleRad) {
@@ -578,8 +626,8 @@ export class GameUiOverlay {
     arrowEl.style.transform = `rotate(${((relAngleRad * 180) / Math.PI).toFixed(1)}deg)`;
   }
 
-  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false, merchantActive = false) {
-    const modalBusy = inventoryOpen || encounterActive || storyActive || merchantActive;
+  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false, merchantActive = false, tipsOpen = false) {
+    const modalBusy = inventoryOpen || encounterActive || storyActive || merchantActive || tipsOpen;
     this.titleEl.classList.toggle('hidden', screen !== 'title');
     this.hudTopEl.classList.toggle('hidden', screen !== 'playing');
     this.dialogueEl.classList.toggle('hidden', screen !== 'playing' || phase === 'route_select' || modalBusy);
@@ -592,11 +640,12 @@ export class GameUiOverlay {
     this.invModalEl.classList.toggle('hidden', screen !== 'playing' || !inventoryOpen);
     this.routeModalEl.classList.toggle(
       'hidden',
-      screen !== 'playing' || phase !== 'route_select' || storyActive || merchantActive || inventoryOpen
+      screen !== 'playing' || phase !== 'route_select' || storyActive || merchantActive || inventoryOpen || tipsOpen
     );
     this.encounterModalEl.classList.toggle('hidden', screen !== 'playing' || !encounterActive);
     document.getElementById('story-modal')?.classList.toggle('hidden', screen !== 'playing' || !storyActive);
     document.getElementById('merchant-modal')?.classList.toggle('hidden', screen !== 'playing' || !merchantActive);
+    document.getElementById('tips-modal')?.classList.toggle('hidden', !tipsOpen);
     this.endModalEl.classList.toggle('hidden', screen !== 'gameover' && screen !== 'victory');
   }
 
@@ -941,11 +990,15 @@ export class GameUiOverlay {
     this.handbrakeBtnEl.textContent = v.handbrake ? `サイドB ON${keyHb}` : `サイドB OFF${keyHb}`;
     this.handbrakeBtnEl.classList.toggle('hb-on', v.handbrake);
 
-    // Contextual action prompt (NEVER prompt dismount during Driving School tutorial!)
+    // Contextual action prompt (prioritizes real-time roadside interactions; NEVER dismount during Driving School!)
     const dismountBtn = document.getElementById('btn-dismount');
     const isDrive = phase === 'driving';
     const stopped = Math.abs(v.speed) < 0.7;
-    if (isDrive && canDismount) {
+    if (params.roadsidePrompt) {
+      this.actionPromptEl.textContent = params.roadsidePrompt;
+      this.actionPromptEl.classList.remove('hidden');
+      dismountBtn?.classList.toggle('hidden', !(isDrive && (canDismount || (scavengeAvailable && stopped))));
+    } else if (isDrive && canDismount) {
       this.actionPromptEl.textContent = scavengeAvailable
         ? isPad
           ? '🚪 物資・敵反応あり！ [A] で降車・探索'
