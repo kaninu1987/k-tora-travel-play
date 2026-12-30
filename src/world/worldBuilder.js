@@ -5,6 +5,7 @@ import {
   buildRealisticCedarForest,
   buildRoadsideGrassAndFerns,
   buildSculptedValleyTerrain,
+  sampleValleyTerrainY,
 } from './foliageAndTerrain.js';
 import { buildHighDetailKeiTruck } from './keiTruckModel.js';
 import {
@@ -1092,11 +1093,41 @@ export function buildTutorialStage(templates) {
   const waypointBeacon = createWaypointBeacon();
   group.add(waypointBeacon);
 
+  // Build exact 3D ground height sampler & solid colliders for on-foot character physics
+  const getGroundY = (x, z) => {
+    const roadY = getElevation(x, z).y;
+    const cx = getCenterX(z);
+    if (Math.abs(x - cx) <= 5.6) return roadY;
+    const terrainY = sampleValleyTerrainY(x, z, 5.8, getCenterX, getY, stageLength, tutFlatZones);
+    return Math.max(roadY - 0.14, terrainY);
+  };
+
+  group.updateMatrixWorld(true);
+  const colliders = [];
+  const addBoxCollider = (obj, pad = 0.08) => {
+    const box = new THREE.Box3().setFromObject(obj);
+    if (!box.isEmpty()) {
+      colliders.push({
+        type: 'box',
+        minX: box.min.x - pad,
+        maxX: box.max.x + pad,
+        minZ: box.min.z - pad,
+        maxZ: box.max.z + pad,
+      });
+    }
+  };
+  addBoxCollider(hq, 0.12);
+  addBoxCollider(vend, 0.08);
+  for (const p of tutPoles) {
+    colliders.push({ type: 'circle', x: p.x, z: p.z, r: 0.36 });
+  }
+
   return {
     group,
     stageLength,
     roadHalfWidth: 5.4,
     obstacles,
+    colliders,
     enemies: [],
     crates: [],
     scavengeZone: null,
@@ -1104,6 +1135,7 @@ export function buildTutorialStage(templates) {
     waypointBeacon,
     goalZ: -408,
     getElevation,
+    getGroundY,
     getRoadCorridor,
     getSurface: () => 'asphalt',
     getWaterDepth: () => 0,
@@ -1143,7 +1175,7 @@ export function buildRoadStage(templates, route, day, escalation = null) {
 
   const getRoadCorridor = (z) => ({
     centerX: getCenterX(z),
-    halfWidth: 7.4,
+    halfWidth: 5.75,
   });
 
   // Continuous 3D sculpted mountain valley terrain (organic embankments & forested valley walls!)
@@ -1460,11 +1492,44 @@ export function buildRoadStage(templates, route, day, escalation = null) {
   const waypointBeacon = createWaypointBeacon();
   group.add(waypointBeacon);
 
+  // Exact 3D ground height (road + sculpted mountain valley slopes) & solid colliders for on-foot physics
+  const getGroundY = (x, z) => {
+    const roadY = getElevation(x, z).y;
+    const cx = getCenterX(z);
+    if (Math.abs(x - cx) <= 6.5) return roadY;
+    const terrainY = sampleValleyTerrainY(x, z, 6.8, getCenterX, getYRoad, stageLength, roadFlatZones);
+    return Math.max(roadY - 0.14, terrainY);
+  };
+
+  group.updateMatrixWorld(true);
+  const colliders = [];
+  const kBox = new THREE.Box3().setFromObject(konbini);
+  if (!kBox.isEmpty()) {
+    // Konbini building footprint (shrunk slightly on overhang eaves so walls feel exact)
+    colliders.push({
+      type: 'box',
+      minX: kBox.min.x + 0.35,
+      maxX: kBox.max.x - 0.35,
+      minZ: kBox.min.z + 0.35,
+      maxZ: kBox.max.z - 0.35,
+    });
+  }
+  for (const obs of obstacles) {
+    if (!obs.isCone) colliders.push({ type: 'circle', x: obs.x, z: obs.z, r: obs.radius + 0.12 });
+  }
+  for (const p of roadPoles) {
+    colliders.push({ type: 'circle', x: p.x, z: p.z, r: 0.36 });
+  }
+  // Goal Torii left & right pillars
+  colliders.push({ type: 'circle', x: -3.2, z: goalZ, r: 0.45 });
+  colliders.push({ type: 'circle', x: 3.2, z: goalZ, r: 0.45 });
+
   return {
     group,
     stageLength,
     roadHalfWidth: 6.4,
     obstacles,
+    colliders,
     enemies,
     crates,
     scavengeZone,
@@ -1473,6 +1538,7 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     waypointBeacon,
     goalZ,
     getElevation,
+    getGroundY,
     getRoadCorridor,
     getSurface,
     getWaterDepth,
