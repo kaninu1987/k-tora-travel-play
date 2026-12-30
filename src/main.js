@@ -2154,17 +2154,30 @@ class KtoraTravelGame {
   stepDriving(dt) {
     const v = this.vehicle;
     const gpRaw = this.pollGamepad();
-    const xrIn = this.xr.pollXrControllers({
-      onIgnition: () => this.toggleIgnition(),
-      onHandbrake: () => this.toggleHandbrake(),
-      onShiftUp: () => this.shiftSequential(1),
-      onShiftDown: () => this.shiftSequential(-1),
-    });
+    const xrIn = this.xr.pollXrControllers(
+      {
+        onIgnition: () => this.toggleIgnition(),
+        onHandbrake: () => this.toggleHandbrake(),
+        onSetHandbrake: (on) => {
+          if (this.vehicle.handbrake !== on) this.toggleHandbrake();
+        },
+        onSelectGear: (gear) => {
+          const prev = this.vehicle.gear;
+          this.selectGearDirect(gear);
+          return this.vehicle.gear === gear && (gear !== prev || gear === 0);
+        },
+        onShiftUp: () => this.shiftSequential(1),
+        onShiftDown: () => this.shiftSequential(-1),
+        onToggle4WD: () => this.toggle4WD(),
+      },
+      this.truckRig
+    );
     const gp = {
-      steer: xrIn.steer !== 0 ? xrIn.steer : gpRaw.steer,
+      steer: xrIn.isGrabSteer || xrIn.steer !== 0 ? xrIn.steer : gpRaw.steer,
       gas: xrIn.gas ?? gpRaw.gas,
       brake: xrIn.brake ?? gpRaw.brake,
       clutch: xrIn.clutch ?? gpRaw.clutch,
+      isGrabSteer: xrIn.isGrabSteer,
     };
     if (this.ignitionGraceTimer > 0) this.ignitionGraceTimer = Math.max(0, this.ignitionGraceTimer - dt);
     if (this.assistShiftClutchTimer > 0) this.assistShiftClutchTimer = Math.max(0, this.assistShiftClutchTimer - dt);
@@ -2235,8 +2248,10 @@ class KtoraTravelGame {
     const steerL = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.virtualInputs.left ? 1 : 0;
     const steerR = this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.virtualInputs.right ? 1 : 0;
     const touchSteer = this.analogSteer !== null ? this.analogSteer : 0;
-    const targetSteer = Math.max(-1, Math.min(1, steerL - steerR + gp.steer + touchSteer));
-    const steer = v.steer + (targetSteer - v.steer) * Math.min(1, dt * 11.5);
+    const targetSteer = gp.isGrabSteer
+      ? Math.max(-1, Math.min(1, gp.steer))
+      : Math.max(-1, Math.min(1, steerL - steerR + gp.steer + touchSteer));
+    const steer = v.steer + (targetSteer - v.steer) * Math.min(1, dt * (gp.isGrabSteer ? 24 : 11.5));
 
     // 2. Sample terrain elevation, slope, surface & flooded water depth
     const elev = this.stage ? this.stage.getElevation(v.x, v.z) : { y: 0, slopeForward: 0 };
