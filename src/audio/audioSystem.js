@@ -630,6 +630,131 @@ export class GameAudio {
     }
   }
 
+  playWeaponFire(weaponId) {
+    if (weaponId === 'shotgun') {
+      this.play('gunshot', 0.68);
+      const ctx = this.ensureContext();
+      if (!ctx || !this.sfxGain) return;
+      const now = ctx.currentTime;
+      // Heavy 12-gauge sub-bass boom
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.42, now + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.28);
+      return;
+    }
+    if (weaponId === 'rifle') {
+      this.play('gunshot', 1.24);
+      const ctx = this.ensureContext();
+      if (!ctx || !this.sfxGain) return;
+      const now = ctx.currentTime;
+      // Sharp supersonic rifle crack
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(920, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.14);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.32, now + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.18);
+      return;
+    }
+    this.play('gunshot', 1.0);
+  }
+
+  playShotgunAction(stage, shellCount = 2) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+    const ping = (t, f0, f1, dur, vol, type = 'triangle') => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(50, f1), t + dur);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    };
+    if (stage === 'open') {
+      // Heavy break-action lever click + hinge creak
+      ping(now, 740, 220, 0.075, 0.22, 'sawtooth');
+      ping(now + 0.06, 420, 170, 0.09, 0.16, 'triangle');
+    } else if (stage === 'eject') {
+      // Twin spring ejector pop + hollow plastic/brass shell bounce
+      ping(now, 520, 240, 0.06, 0.18, 'triangle');
+      const n = Math.max(1, Math.min(2, shellCount));
+      for (let i = 0; i < n; i++) {
+        const d = 0.18 + i * 0.09;
+        ping(now + d, 1450 + i * 180, 920, 0.075, 0.12, 'sine');
+        ping(now + d + 0.09, 1300 + i * 140, 860, 0.055, 0.06, 'sine');
+      }
+    } else if (stage === 'load') {
+      // Twin 12ga shell insertion thuds
+      ping(now, 320, 160, 0.07, 0.18, 'triangle');
+      ping(now + 0.14, 340, 170, 0.07, 0.18, 'triangle');
+    } else if (stage === 'close') {
+      // Heavy steel double-barrel breech snap shut
+      ping(now, 620, 160, 0.11, 0.28, 'sawtooth');
+      ping(now + 0.04, 1280, 420, 0.07, 0.18, 'triangle');
+    }
+  }
+
+  playBoltAction(stage) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+    const ping = (t, f0, f1, dur, vol, type = 'triangle') => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(60, f1), t + dur);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    };
+    if (stage === 'cycle') {
+      // Lift bolt -> pull back (eject) -> push forward -> lock down!
+      ping(now, 1080, 620, 0.045, 0.16, 'triangle');
+      ping(now + 0.07, 820, 390, 0.065, 0.18, 'sawtooth');
+      ping(now + 0.24, 3100, 2750, 0.09, 0.08, 'sine'); // ejected rifle brass clink
+      ping(now + 0.28, 760, 460, 0.06, 0.17, 'sawtooth');
+      ping(now + 0.37, 1340, 520, 0.065, 0.20, 'triangle');
+    } else if (stage === 'open') {
+      ping(now, 1080, 620, 0.05, 0.17, 'triangle');
+      ping(now + 0.07, 820, 360, 0.07, 0.18, 'sawtooth');
+    } else if (stage === 'load') {
+      // Stripper clip metallic zip (4 crisp clicks)
+      for (let i = 0; i < 4; i++) {
+        ping(now + i * 0.075, 1480 + i * 110, 820, 0.042, 0.13, 'triangle');
+      }
+    } else if (stage === 'close') {
+      ping(now, 780, 440, 0.065, 0.19, 'sawtooth');
+      ping(now + 0.08, 1420, 480, 0.075, 0.24, 'triangle');
+    }
+  }
+
   playEnemyShot() {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;

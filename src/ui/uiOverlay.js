@@ -176,6 +176,12 @@ export class GameUiOverlay {
     document.getElementById('btn-dev-log-close')?.addEventListener('click', () => this.toggleDevLog(false));
     document.getElementById('btn-dev-log-clear')?.addEventListener('click', () => this.cb.onClearDevLog?.());
     document.getElementById('btn-dev-log-copy')?.addEventListener('click', () => this.cb.onCopyDevLog?.());
+    for (const wbtn of document.querySelectorAll('[data-weapon]')) {
+      wbtn.addEventListener('click', (e) => {
+        e.currentTarget.blur();
+        this.cb.onSelectWeapon?.(wbtn.dataset.weapon);
+      });
+    }
 
     const bindTap = (el, fn) => {
       if (!el) return;
@@ -974,29 +980,38 @@ export class GameUiOverlay {
       dismountBtn?.classList.add('hidden');
     }
 
-    // FPS HUD + Dynamic Crosshair Bloom + Revolver Reload Stage Label
+    // FPS HUD + Active Weapon Highlight + Dynamic Crosshair Bloom + Per-Weapon Reload/Bolt Status
     this.hpBarEl.style.width = `${Math.max(0, Math.min(100, (combat.hp / combat.maxHp) * 100))}%`;
-    this.ammoEl.textContent = combat.reloading > 0 ? 'リロード中...' : `🔫 ${combat.ammo} / ${combat.reserveAmmo}`;
+    const wId = combat.weaponId || 'revolver';
+    const wIcons = { revolver: '🔫', shotgun: '💥', rifle: '🎯' };
+    this.ammoEl.textContent = combat.reloading > 0 ? 'リロード中...' : `${wIcons[wId] || '🔫'} ${combat.ammo} / ${combat.reserveAmmo}`;
+    for (const wbtn of document.querySelectorAll('[data-weapon]')) {
+      wbtn.classList.toggle('accent', wbtn.dataset.weapon === wId);
+    }
     this.enemyCountEl.textContent = `敵: ${enemiesRemaining} / 物資: ${cratesRemaining}`;
     this.hitmarkerEl.style.opacity = combat.hitMarker > 0 ? '1' : '0';
     this.damageVignetteEl.style.opacity = `${Math.min(0.65, combat.damageFlash * 1.4)}`;
 
     const chEl = document.getElementById('fps-crosshair');
     if (chEl) {
-      const spreadPx = Math.round((params.adsActive ? 2 : 7) + (combat.bloom || 0) * 150);
+      const baseSpread = wId === 'shotgun' ? (params.adsActive ? 10 : 18) : params.adsActive ? 2 : 7;
+      const spreadPx = Math.round(baseSpread + (combat.bloom || 0) * 150);
       chEl.style.setProperty('--spread', `${spreadPx}px`);
       chEl.classList.toggle('ads', Boolean(params.adsActive));
     }
     const relEl = document.getElementById('fps-reload-status');
     if (relEl) {
       if (combat.reloading > 0) {
-        const labels = {
-          open: '🔓 シリンダー開放...',
-          eject: '💨 空薬莢を排莢！',
-          load: '🔶 弾薬装填中...',
-          close: '🔒 シリンダー固定！',
-        };
+        const labels =
+          wId === 'shotgun'
+            ? { open: '🔓 二連銃身・中折れ開放...', eject: '💨 空シェル排莢！', load: '🔴 12番シェル装填中...', close: '🔒 銃身閉鎖！' }
+            : wId === 'rifle'
+              ? { open: '🔧 ボルト開放...', eject: '🔧 薬室確認...', load: '🔶 クリップ給弾中...', close: '🔒 ボルト閉鎖！' }
+              : { open: '🔓 シリンダー開放...', eject: '💨 空薬莢を排莢！', load: '🔶 弾薬装填中...', close: '🔒 シリンダー固定！' };
         relEl.textContent = labels[combat.reloadStage] || 'リロード中...';
+        relEl.classList.remove('hidden');
+      } else if (combat.boltTimer > 0) {
+        relEl.textContent = '⚙️ ボルト操作＆排莢！';
         relEl.classList.remove('hidden');
       } else {
         relEl.classList.add('hidden');
