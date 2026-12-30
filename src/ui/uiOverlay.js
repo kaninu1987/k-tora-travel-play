@@ -167,6 +167,15 @@ export class GameUiOverlay {
       this.cb.onToggleInventory(true);
     });
     document.getElementById('btn-restart')?.addEventListener('click', () => this.cb.onRestart());
+    // DEV-ONLY: Remove before commercial release
+    document.getElementById('btn-dev-log')?.addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      this.toggleDevLog();
+    });
+    document.getElementById('btn-end-devlog')?.addEventListener('click', () => this.toggleDevLog(true));
+    document.getElementById('btn-dev-log-close')?.addEventListener('click', () => this.toggleDevLog(false));
+    document.getElementById('btn-dev-log-clear')?.addEventListener('click', () => this.cb.onClearDevLog?.());
+    document.getElementById('btn-dev-log-copy')?.addEventListener('click', () => this.cb.onCopyDevLog?.());
 
     const bindTap = (el, fn) => {
       if (!el) return;
@@ -410,6 +419,60 @@ export class GameUiOverlay {
     document.getElementById('hud-pad-badge')?.classList.toggle('hidden', !connected);
   }
 
+  setInputMode(mode) {
+    if (this.inputMode === mode) return;
+    this.inputMode = mode;
+    const isPad = mode === 'gamepad';
+    const isTouch = mode === 'touch';
+    const k = (kb, pad) => (isPad ? ` [${pad}]` : isTouch ? '' : ` [${kb}]`);
+
+    const openInv = document.getElementById('btn-open-inv');
+    if (openInv) openInv.textContent = `📦 荷台${k('I', '◀')}`;
+    const closeInv = document.getElementById('btn-close-inv');
+    if (closeInv) closeInv.textContent = `閉じる${k('I', 'B/◀')}`;
+    const dismBtn = document.getElementById('btn-dismount');
+    if (dismBtn) dismBtn.textContent = `🚪 降車${k('F', 'A')}`;
+    if (this.shiftUpBtnEl) this.shiftUpBtnEl.textContent = isPad ? '▲ UP [RB]' : '▲ UP';
+    if (this.shiftDownBtnEl) this.shiftDownBtnEl.textContent = isPad ? '▼ DN [X]' : '▼ DN';
+
+    const vFire = document.getElementById('vbtn-fire');
+    if (vFire) vFire.textContent = isPad ? '射撃 [RT]' : isTouch ? '射撃' : '射撃 [Click]';
+    const vReload = document.getElementById('vbtn-reload');
+    if (vReload) vReload.textContent = isPad ? 'リロード [X]' : isTouch ? 'リロード' : 'リロード [R]';
+    const fpsInv = document.getElementById('btn-fps-inv');
+    if (fpsInv) fpsInv.textContent = `荷台${k('I', '◀')}`;
+    const fpsBoard = document.getElementById('btn-fps-board');
+    if (fpsBoard) fpsBoard.textContent = `乗車${k('F', 'A')}`;
+
+    if (this.lastCamMode) this.setCameraLabel(this.lastCamMode);
+    if (this.lastHeadlightsOn !== undefined) this.setHeadlightsUi(this.lastHeadlightsOn);
+    if (this.last4wdOn !== undefined) this.set4wdUi(this.last4wdOn);
+    if (this.lastRadioMeta) this.showRadioChannel(this.lastRadioMeta, false);
+  }
+
+  toggleDevLog(force) {
+    const panel = document.getElementById('dev-log-panel');
+    if (!panel) return;
+    const open = force !== undefined ? force : panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !open);
+  }
+
+  renderDevLog(entries) {
+    const body = document.getElementById('dev-log-body');
+    if (!body) return;
+    const frag = document.createDocumentFragment();
+    for (let i = Math.max(0, entries.length - 80); i < entries.length; i++) {
+      const e = entries[i];
+      const div = document.createElement('div');
+      div.className = `dev-log-row ${e.level || 'info'}`;
+      div.textContent = `[${e.stamp}] [${e.tag}] ${e.message}`;
+      frag.appendChild(div);
+    }
+    body.innerHTML = '';
+    body.appendChild(frag);
+    body.scrollTop = body.scrollHeight;
+  }
+
   setDifficulty(diffId) {
     for (const btn of document.querySelectorAll('[data-diff]')) {
       btn.classList.toggle('active', btn.dataset.diff === diffId);
@@ -435,20 +498,26 @@ export class GameUiOverlay {
   }
 
   setCameraLabel(mode) {
+    this.lastCamMode = mode;
     if (!this.camToggleBtn) return;
-    this.camToggleBtn.textContent = mode === 'cab' ? '📷 運転席 [T]' : '📷 後方視点 [T]';
+    const key = this.inputMode === 'gamepad' ? ' [View]' : this.inputMode === 'touch' ? '' : ' [T]';
+    this.camToggleBtn.textContent = mode === 'cab' ? `📷 運転席${key}` : `📷 後方視点${key}`;
   }
 
   setHeadlightsUi(on) {
+    this.lastHeadlightsOn = on;
     if (!this.lightToggleBtn) return;
-    this.lightToggleBtn.textContent = on ? '💡 ライトON [L]' : '💡 ライト [L]';
+    const key = this.inputMode === 'gamepad' ? ' [▼]' : this.inputMode === 'touch' ? '' : ' [L]';
+    this.lightToggleBtn.textContent = on ? `💡 ライトON${key}` : `💡 ライト${key}`;
     this.lightToggleBtn.style.borderColor = on ? '#fbbf24' : '';
     this.lightToggleBtn.style.color = on ? '#fef3c7' : '';
   }
 
   set4wdUi(on) {
+    this.last4wdOn = on;
     if (!this.wdToggleBtn) return;
-    this.wdToggleBtn.textContent = on ? '🛞 4WD ON [G]' : '🛞 2WD [G]';
+    const key = this.inputMode === 'gamepad' ? ' [▲]' : this.inputMode === 'touch' ? '' : ' [G]';
+    this.wdToggleBtn.textContent = on ? `🛞 4WD ON${key}` : `🛞 2WD${key}`;
     this.wdToggleBtn.style.borderColor = on ? '#22c55e' : '';
     this.wdToggleBtn.style.color = on ? '#bbf7d0' : '';
   }
@@ -462,11 +531,20 @@ export class GameUiOverlay {
     this.dialogueSubEl.textContent = sub;
     this.harukaPortraitEl.src = HARUKA_PORTRAIT_MAP[mood] ?? HARUKA_PORTRAIT_MAP.normal;
     this.harukaMoodBadgeEl.textContent = HARUKA_BADGE_MAP[mood] ?? '😊';
+    this.lastHarukaMood = mood;
     this.dialogueEl.className = `mood-${mood}`;
   }
 
+  setDialogueState(state) {
+    // state: 'full' | 'compact' | 'faded'
+    this.dialogueEl.classList.toggle('compact', state === 'compact');
+    this.dialogueEl.classList.toggle('faded', state === 'faded');
+  }
+
   showRadioChannel(meta, showToast = true) {
-    this.radioBtnEl.textContent = `📻 ${meta.shortLabel} [R]`;
+    this.lastRadioMeta = meta;
+    const key = this.inputMode === 'gamepad' ? ' [▶]' : this.inputMode === 'touch' ? '' : ' [R]';
+    this.radioBtnEl.textContent = `📻 ${meta.shortLabel}${key}`;
     if (showToast) {
       this.radioToastEl.textContent = `📻 ${meta.fullLabel} — ${meta.subLabel}`;
       this.radioToastEl.classList.remove('hidden');
@@ -669,12 +747,18 @@ export class GameUiOverlay {
     const km = ((stats.odometer ?? 0) / 1000).toFixed(2);
     const stalls = stats.stalls ?? 0;
     const bondText = stats.bondLabel ? `${stats.bondLabel} (${stats.bond ?? 0})` : `${stats.bond ?? 0}`;
+    const causeEl = document.getElementById('end-cause');
 
     if (victory) {
       this.endTitleEl.textContent = '希望の港町・シンヨコハマ到達！';
+      causeEl?.classList.add('hidden');
       this.endDescEl.textContent = `ハルカ「やったね！ボロボロの軽トラでここまで走り抜いたよ！」\n\nハルカとの絆: ${bondText}\n到達日数: ${day}日\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
     } else {
       this.endTitleEl.textContent = '旅の途中で力尽きた…';
+      if (causeEl) {
+        causeEl.textContent = `☠ 死因: ${stats.deathCause || '不明（詳細ログを確認）'}`;
+        causeEl.classList.remove('hidden');
+      }
       this.endDescEl.textContent = `ハルカ「大丈夫、またここからやり直そう！」\n\nハルカとの絆: ${bondText}\n到達日数: Day ${day}\n総走行距離: ${km} km / エンスト回数: ${stalls}回`;
     }
   }
@@ -835,49 +919,54 @@ export class GameUiOverlay {
       this.revMatchBannerEl.classList.add('hidden');
     }
 
-    // Ignition & Handbrake buttons (labels match Haruka's prompts verbatim)
-    const isTouch = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 780);
+    // Ignition & Handbrake buttons (labels match active input mode: gamepad / touch / keyboard)
+    const mode = params.inputMode || (window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 780 ? 'touch' : 'keyboard');
+    const isPad = mode === 'gamepad';
+    const isTouch = mode === 'touch';
+    const keyIgn = isPad ? ' [Y]' : isTouch ? '' : ' [F]';
+    const keyHb = isPad ? ' [B]' : isTouch ? '' : ' [B]';
+
     this.engineBadgeEl.textContent = v.engineOn
       ? 'ENG ON'
       : v.stalled
-        ? isTouch
-          ? '🔑 再始動'
-          : '🔑 再始動 [F]'
-        : isTouch
-          ? '🔑 始動'
-          : '🔑 始動 [F]';
+        ? `🔑 再始動${keyIgn}`
+        : `🔑 始動${keyIgn}`;
     this.engineBadgeEl.classList.toggle('warn', !v.engineOn);
-    this.handbrakeBtnEl.textContent = v.handbrake
-      ? isTouch
-        ? 'サイドB ON'
-        : 'サイドB ON [B]'
-      : isTouch
-        ? 'サイドB OFF'
-        : 'サイドB [B]';
+    this.handbrakeBtnEl.textContent = v.handbrake ? `サイドB ON${keyHb}` : `サイドB OFF${keyHb}`;
     this.handbrakeBtnEl.classList.toggle('hb-on', v.handbrake);
 
-    // Contextual action prompt (directly tappable button on mobile & desktop!)
+    // Contextual action prompt (NEVER prompt dismount during Driving School tutorial!)
     const dismountBtn = document.getElementById('btn-dismount');
-    const isDrive = phase === 'driving' || (phase === 'tutorial' && tutorialStep >= 2);
+    const isDrive = phase === 'driving';
     const stopped = Math.abs(v.speed) < 0.7;
     if (isDrive && canDismount) {
       this.actionPromptEl.textContent = scavengeAvailable
-        ? isTouch
-          ? '🚪 タップして降車・探索！'
-          : '🚪 物資・敵反応あり！ [F] またはクリックで降車'
-        : isTouch
-          ? '🚪 タップして軽トラから降りる'
-          : '🚪 サイドB済：[F] またはクリックで降車';
+        ? isPad
+          ? '🚪 物資・敵反応あり！ [A] で降車・探索'
+          : isTouch
+            ? '🚪 タップして降車・探索！'
+            : '🚪 物資・敵反応あり！ [F] またはクリックで降車'
+        : isPad
+          ? '🚪 サイドB済：[A] で軽トラから降りる'
+          : isTouch
+            ? '🚪 タップして軽トラから降りる'
+            : '🚪 サイドB済：[F] またはクリックで降車';
       this.actionPromptEl.classList.remove('hidden');
       dismountBtn?.classList.remove('hidden');
-    } else if (phase === 'driving' && scavengeAvailable && stopped && !v.handbrake) {
-      this.actionPromptEl.textContent = isTouch
-        ? '探索エリア：左下の「サイドB」をONにして降車'
-        : '探索エリア：[B] サイドブレーキを引いてから [F] 降車';
+    } else if (isDrive && scavengeAvailable && stopped && !v.handbrake) {
+      this.actionPromptEl.textContent = isPad
+        ? '探索エリア：[B] サイドBをONにして [A] で降車'
+        : isTouch
+          ? '探索エリア：左下の「サイドB」をONにして降車'
+          : '探索エリア：[B] サイドブレーキを引いてから [F] 降車';
       this.actionPromptEl.classList.remove('hidden');
       dismountBtn?.classList.remove('hidden');
     } else if (phase === 'onfoot' && nearTruck) {
-      this.actionPromptEl.textContent = isTouch ? '🚗 タップして軽トラに乗車' : '🚗 [F] またはクリックで乗車';
+      this.actionPromptEl.textContent = isPad
+        ? '🚗 [A] ボタンで軽トラに乗車'
+        : isTouch
+          ? '🚗 タップして軽トラに乗車'
+          : '🚗 [F] またはクリックで乗車';
       this.actionPromptEl.classList.remove('hidden');
       dismountBtn?.classList.add('hidden');
     } else {
@@ -885,12 +974,34 @@ export class GameUiOverlay {
       dismountBtn?.classList.add('hidden');
     }
 
-    // FPS HUD
+    // FPS HUD + Dynamic Crosshair Bloom + Revolver Reload Stage Label
     this.hpBarEl.style.width = `${Math.max(0, Math.min(100, (combat.hp / combat.maxHp) * 100))}%`;
-    this.ammoEl.textContent = combat.reloading > 0 ? 'リロード中...' : `${combat.ammo} / ${combat.reserveAmmo}`;
+    this.ammoEl.textContent = combat.reloading > 0 ? 'リロード中...' : `🔫 ${combat.ammo} / ${combat.reserveAmmo}`;
     this.enemyCountEl.textContent = `敵: ${enemiesRemaining} / 物資: ${cratesRemaining}`;
     this.hitmarkerEl.style.opacity = combat.hitMarker > 0 ? '1' : '0';
     this.damageVignetteEl.style.opacity = `${Math.min(0.65, combat.damageFlash * 1.4)}`;
+
+    const chEl = document.getElementById('fps-crosshair');
+    if (chEl) {
+      const spreadPx = Math.round((params.adsActive ? 2 : 7) + (combat.bloom || 0) * 150);
+      chEl.style.setProperty('--spread', `${spreadPx}px`);
+      chEl.classList.toggle('ads', Boolean(params.adsActive));
+    }
+    const relEl = document.getElementById('fps-reload-status');
+    if (relEl) {
+      if (combat.reloading > 0) {
+        const labels = {
+          open: '🔓 シリンダー開放...',
+          eject: '💨 空薬莢を排莢！',
+          load: '🔶 弾薬装填中...',
+          close: '🔒 シリンダー固定！',
+        };
+        relEl.textContent = labels[combat.reloadStage] || 'リロード中...';
+        relEl.classList.remove('hidden');
+      } else {
+        relEl.classList.add('hidden');
+      }
+    }
   }
 
   renderInventory(inv, vehicle, combat) {
