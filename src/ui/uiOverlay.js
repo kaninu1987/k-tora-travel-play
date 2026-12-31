@@ -187,6 +187,9 @@ export class GameUiOverlay {
     for (const btn of document.querySelectorAll('[data-vr-steer]')) {
       btn.addEventListener('click', () => this.cb.onSetVrPref?.('steerStyle', btn.dataset.vrSteer));
     }
+    for (const btn of document.querySelectorAll('[data-vr-reload]')) {
+      btn.addEventListener('click', () => this.cb.onSetVrPref?.('reloadStyle', btn.dataset.vrReload));
+    }
     document.getElementById('btn-restart')?.addEventListener('click', () => this.cb.onRestart());
     // DEV-ONLY: Remove before commercial release
     document.getElementById('btn-dev-log')?.addEventListener('click', (e) => {
@@ -651,6 +654,9 @@ export class GameUiOverlay {
     for (const btn of document.querySelectorAll('[data-vr-steer]')) {
       btn.classList.toggle('active', btn.dataset.vrSteer === (vrPrefs?.steerStyle || 'hybrid'));
     }
+    for (const btn of document.querySelectorAll('[data-vr-reload]')) {
+      btn.classList.toggle('active', btn.dataset.vrReload === (vrPrefs?.reloadStyle || 'auto'));
+    }
   }
 
   updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false, merchantActive = false, tipsOpen = false, ctrlOpen = false) {
@@ -1061,14 +1067,14 @@ export class GameUiOverlay {
       dismountBtn?.classList.add('hidden');
     }
 
-    // FPS HUD + Active Weapon Highlight + Dynamic Crosshair Bloom + Per-Weapon Reload/Bolt Status
+    // FPS HUD + Single Equipped Weapon Badge + Dynamic Crosshair Bloom + Auto/Manual Reload Status
     this.hpBarEl.style.width = `${Math.max(0, Math.min(100, (combat.hp / combat.maxHp) * 100))}%`;
     const wId = combat.weaponId || 'revolver';
     const wIcons = { revolver: '🔫', shotgun: '💥', rifle: '🎯' };
+    const wNames = { revolver: 'リボルバー (.357)', shotgun: '二連散弾銃 (12G)', rifle: 'ボルト猟銃 (.308)' };
+    const badgeEl = document.getElementById('fps-weapon-badge');
+    if (badgeEl) badgeEl.textContent = `${wIcons[wId] || '🔫'} ${wNames[wId] || wId}`;
     this.ammoEl.textContent = combat.reloading > 0 ? 'リロード中...' : `${wIcons[wId] || '🔫'} ${combat.ammo} / ${combat.reserveAmmo}`;
-    for (const wbtn of document.querySelectorAll('[data-weapon]')) {
-      wbtn.classList.toggle('accent', wbtn.dataset.weapon === wId);
-    }
     this.enemyCountEl.textContent = `敵: ${enemiesRemaining} / 物資: ${cratesRemaining}`;
     this.hitmarkerEl.style.opacity = combat.hitMarker > 0 ? '1' : '0';
     this.damageVignetteEl.style.opacity = `${Math.min(0.65, combat.damageFlash * 1.4)}`;
@@ -1082,7 +1088,13 @@ export class GameUiOverlay {
     }
     const relEl = document.getElementById('fps-reload-status');
     if (relEl) {
-      if (combat.reloading > 0) {
+      if (combat.manualReloadState === 'need_ammo') {
+        relEl.textContent = '✋ 胸ポーチの弾を空いてる手で掴み、銃へ近づけて装填！';
+        relEl.classList.remove('hidden');
+      } else if (combat.manualReloadState === 'need_close') {
+        relEl.textContent = '🔒 装填完了！再度 [B / Y] で閉鎖して発射準備！';
+        relEl.classList.remove('hidden');
+      } else if (combat.reloading > 0) {
         const labels =
           wId === 'shotgun'
             ? { open: '🔓 二連銃身・中折れ開放...', eject: '💨 空シェル排莢！', load: '🔴 12番シェル装填中...', close: '🔒 銃身閉鎖！' }
@@ -1106,7 +1118,8 @@ export class GameUiOverlay {
     const trayEl = document.getElementById('cargo-tray');
     const infoEl = document.getElementById('cargo-selected-info');
     const upgEl = document.getElementById('upgrade-list');
-    document.getElementById('cargo-size-label').textContent = `荷台サイズ: ${cols}×${rows}`;
+    const eqNames = { revolver: '🔫 リボルバー(.357)', shotgun: '💥 二連散弾銃(12G)', rifle: '🎯 ボルト猟銃(.308)' };
+    document.getElementById('cargo-size-label').textContent = `荷台サイズ: ${cols}×${rows} ｜ 現在装備(胸ホルスター): ${eqNames[combat.weaponId] || '🔫 リボルバー'}`;
 
     const cellOwner = new Map();
     for (const it of inv.items) {
@@ -1178,12 +1191,19 @@ export class GameUiOverlay {
       infoEl.innerHTML = `
         <div style="font-weight:800; font-size:14px; color:#fde68a;">${tpl.icon} ${tpl.name}</div>
         <div style="font-size:12px; color:#cbd5e1; margin:4px 0 8px;">${tpl.desc}</div>
-        <div style="display:flex; gap:6px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
           <button id="btn-inv-rotate" class="mini-btn">回転 (R)</button>
+          ${tpl.isWeapon ? '<button id="btn-inv-equip" class="mini-btn accent">🔄 この武器と装備を入れ替える</button>' : ''}
           ${tpl.usable ? '<button id="btn-inv-use" class="mini-btn accent">使用する</button>' : ''}
           <button id="btn-inv-drop" class="mini-btn danger">捨てる</button>
         </div>
       `;
+      document.getElementById('btn-inv-equip')?.addEventListener('click', () => {
+        this.cb.onSwapWeaponFromCargo?.(sel.id);
+        this.selectedItemId = null;
+        this.cb.onInventoryChanged?.();
+        this.renderInventory(inv, vehicle, combat);
+      });
       document.getElementById('btn-inv-rotate')?.addEventListener('click', () => {
         this.previewRotation = (this.previewRotation + 1) % 4;
         if (sel.x !== null && sel.y !== null) {

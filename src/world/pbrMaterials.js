@@ -510,15 +510,23 @@ export function upgradeGlbPbrMaterials(root, role = 'prop', maxAnisotropy = 8) {
 }
 
 /**
- * Subtle cinematic contrast, warm sunlit color-grading & lens vignette post-process shader.
+ * Authentic PlayStation 1 (PS1) Hardware Post-Process Filter:
+ * - True 240p vertical virtual resolution (320x240 at 4:3, 426x240 at 16:9)
+ * - 15-bit RGB555 color quantization (32 levels per channel = 32,768 colors)
+ * - Hardware-style 4x4 Bayer ordered dithering in virtual pixel space
+ * - Subtle CRT scanline & warm golden-hour contrast
  */
 export const CinematicGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    vignetteStrength: { value: 0.24 },
-    saturation: { value: 1.08 },
-    contrast: { value: 1.05 },
-    warmth: { value: 0.03 },
+    uVirtualRes: { value: new THREE.Vector2(426, 240) },
+    colorLevels: { value: 31.0 }, // 5-bit per channel (0..31) = authentic PS1 15-bit RGB555!
+    ditherStrength: { value: 0.72 },
+    scanlineStrength: { value: 0.08 },
+    vignetteStrength: { value: 0.22 },
+    saturation: { value: 1.06 },
+    contrast: { value: 1.06 },
+    warmth: { value: 0.025 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -529,31 +537,70 @@ export const CinematicGradeShader = {
   `,
   fragmentShader: `
     uniform sampler2D tDiffuse;
+    uniform vec2 uVirtualRes;
+    uniform float colorLevels;
+    uniform float ditherStrength;
+    uniform float scanlineStrength;
     uniform float vignetteStrength;
     uniform float saturation;
     uniform float contrast;
     uniform float warmth;
     varying vec2 vUv;
 
+    // Authentic 4x4 Bayer ordered dithering matrix (values -0.5 .. +0.5)
+    float bayer4x4(vec2 p) {
+      int x = int(mod(p.x, 4.0));
+      int y = int(mod(p.y, 4.0));
+      int idx = y * 4 + x;
+      float m = 0.0;
+      if (idx == 0) m = 0.0;
+      else if (idx == 1) m = 8.0;
+      else if (idx == 2) m = 2.0;
+      else if (idx == 3) m = 10.0;
+      else if (idx == 4) m = 12.0;
+      else if (idx == 5) m = 4.0;
+      else if (idx == 6) m = 14.0;
+      else if (idx == 7) m = 6.0;
+      else if (idx == 8) m = 3.0;
+      else if (idx == 9) m = 11.0;
+      else if (idx == 10) m = 1.0;
+      else if (idx == 11) m = 9.0;
+      else if (idx == 12) m = 15.0;
+      else if (idx == 13) m = 7.0;
+      else if (idx == 14) m = 13.0;
+      else m = 5.0;
+      return (m / 16.0) - 0.5;
+    }
+
     void main() {
-      vec4 tex = texture2D(tDiffuse, vUv);
+      // 1. Snap UV to crisp PS1 240p virtual pixel grid
+      vec2 pixCoord = floor(vUv * uVirtualRes);
+      vec2 snappedUv = (pixCoord + 0.5) / uVirtualRes;
+      vec4 tex = texture2D(tDiffuse, snappedUv);
       vec3 col = tex.rgb;
 
-      // Subtle golden-hour color warmth
+      // 2. Warm retro grade + contrast
       col.r *= (1.0 + warmth);
-      col.b *= (1.0 - warmth * 0.65);
-
-      // Filmic saturation & contrast around mid-grey
+      col.b *= (1.0 - warmth * 0.6);
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(luma), col, saturation);
       col = (col - 0.5) * contrast + 0.5;
 
-      // Gentle optical lens vignette
-      vec2 centered = vUv - 0.5;
-      float vig = 1.0 - dot(centered, centered) * vignetteStrength * 2.2;
-      col *= clamp(vig, 0.62, 1.0);
+      // 3. Gentle CRT vignette
+      vec2 centered = snappedUv - 0.5;
+      float vig = 1.0 - dot(centered, centered) * vignetteStrength * 2.1;
+      col *= clamp(vig, 0.66, 1.0);
 
-      gl_FragColor = vec4(max(col, 0.0), tex.a);
+      // 4. PS1 4x4 Bayer ordered dithering + 15-bit RGB555 quantization (32 levels/channel)
+      float d = bayer4x4(pixCoord) * (ditherStrength / colorLevels);
+      col = clamp(col + d, 0.0, 1.0);
+      col = floor(col * colorLevels + 0.5) / colorLevels;
+
+      // 5. Subtle 240p CRT horizontal scanline feel
+      float scan = 1.0 - scanlineStrength * (0.5 - 0.5 * cos(vUv.y * uVirtualRes.y * 6.2831853));
+      col *= scan;
+
+      gl_FragColor = vec4(col, tex.a);
     }
   `,
 };

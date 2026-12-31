@@ -118,6 +118,31 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
     pulley.rotation.z = Math.PI / 2;
     pulley.position.set(w * 0.44, h * 0.45, 0);
     group.add(block, cover, pulley);
+  } else if (kind === 'wpn_revolver' || kind === 'wpn_shotgun' || kind === 'wpn_rifle') {
+    // Physical 3D stowed firearm lying flat in the kei truck bed!
+    const longAxisX = w >= l;
+    const len = Math.max(w, l);
+    const thick = Math.min(w, l);
+    const gunG = new THREE.Group();
+    const stock = new THREE.Mesh(
+      new THREE.BoxGeometry(len * 0.42, 0.06, Math.min(0.11, thick * 0.55)),
+      m.rifleCase
+    );
+    stock.position.set(-len * 0.25, 0.045, 0);
+    const barrelLen = kind === 'wpn_revolver' ? len * 0.52 : len * 0.62;
+    const barrel = new THREE.Mesh(
+      new THREE.BoxGeometry(barrelLen, 0.045, kind === 'wpn_shotgun' ? 0.075 : 0.042),
+      m.scrap
+    );
+    barrel.position.set(len * 0.16, 0.055, 0);
+    const receiver = new THREE.Mesh(
+      new THREE.BoxGeometry(len * 0.22, 0.068, Math.min(0.095, thick * 0.48)),
+      m.engineMetal
+    );
+    receiver.position.set(-len * 0.04, 0.058, 0);
+    gunG.add(stock, barrel, receiver);
+    if (!longAxisX) gunG.rotation.y = Math.PI / 2;
+    group.add(gunG);
   } else {
     // rifle_mod: Long reinforced weapon barrel case
     const h = 0.16;
