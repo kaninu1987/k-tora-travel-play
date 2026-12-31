@@ -1401,6 +1401,40 @@
       line-height: 1.55;
       color: #e2e8f0;
     }
+
+    /* PS1 Retro Pixel-Art UI Theme (crispy pixel borders & hard shadows while keeping Japanese text 100% legible!) */
+    #game-canvas, img {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    .title-card, .modal-card, .pedal-deck, .dash-cluster, .shifter-deck,
+    #haruka-box, #nav-guide, .fps-bottom, #dev-log-panel, #action-prompt,
+    #radio-toast, #revmatch-banner, #tips-toast {
+      border-radius: 0 !important;
+      backdrop-filter: none !important;
+      border-width: 2px !important;
+      box-shadow: 0 0 0 2px #070a0f, 4px 4px 0 0 rgba(5, 8, 12, 0.92), inset 1px 1px 0 rgba(255, 255, 255, 0.16) !important;
+    }
+    .hud-pill, .hud-btn, .primary-btn, .secondary-btn, .mode-btn, .mini-btn,
+    .aux-btn, .seq-btn, .dash-4wd-btn, .h-gear-btn, .badge, .tip-card,
+    .route-card, .cargo-cell, .inv-item-chip {
+      border-radius: 0 !important;
+      box-shadow: 2px 2px 0 0 rgba(5, 8, 12, 0.92), inset 1px 1px 0 rgba(255, 255, 255, 0.14);
+      text-shadow: 1px 1px 0 #070a0f;
+    }
+    .pedal-track, .bar-track, #h-gate {
+      border-radius: 0 !important;
+      border-width: 2px !important;
+    }
+    #haruka-portrait, #story-portrait, #enc-haruka-portrait {
+      border-radius: 0 !important;
+      image-rendering: pixelated;
+      filter: contrast(1.08) saturate(0.95);
+    }
+    #dash-speed, #dash-rpm-val, #dash-gear, .hud-pill, .title-main {
+      text-shadow: 2px 2px 0 #05080d;
+      letter-spacing: 0.04em;
+    }
   </style>
 </head>
 <body>
@@ -1644,16 +1678,12 @@
           <div style="font-size:10px; color:#cbd5e1; margin-bottom:3px;">HP</div>
           <div class="bar-track" style="height:8px;"><div id="fps-hp-fill" class="bar-fill" style="width:100%; background:#22c55e;"></div></div>
         </div>
-        <div style="display:flex; gap:4px; flex-shrink:0;">
-          <button class="mini-btn accent" data-weapon="revolver" style="white-space:nowrap;" title="リボルバー [1]">🔫1</button>
-          <button class="mini-btn" data-weapon="shotgun" style="white-space:nowrap;" title="二連散弾銃 [2]">💥2</button>
-          <button class="mini-btn" data-weapon="rifle" style="white-space:nowrap;" title="ボルト猟銃 [3]">🎯3</button>
-        </div>
+        <div id="fps-weapon-badge" class="hud-pill accent" style="white-space:nowrap;">🔫 リボルバー (.357)</div>
         <div id="fps-ammo" class="hud-pill" style="white-space:nowrap;">🔫 6 / 36</div>
         <div id="fps-enemies" class="hud-pill" style="white-space:nowrap;">敵: 0 / 物資: 0</div>
         <button id="vbtn-fire" class="mini-btn danger" style="white-space:nowrap;">射撃 [Click]</button>
         <button id="vbtn-reload" class="mini-btn" style="white-space:nowrap;">リロード [R]</button>
-        <button id="btn-fps-inv" class="mini-btn" style="white-space:nowrap;">荷台 [I]</button>
+        <button id="btn-fps-inv" class="mini-btn" style="white-space:nowrap;">荷台・武器交換 [I]</button>
         <button id="btn-fps-board" class="mini-btn accent" style="white-space:nowrap;">乗車 [F]</button>
       </div>
     </div>
@@ -1816,11 +1846,17 @@
               <button class="mode-btn" data-vr-steer="stick">🎮 スティック操舵のみ</button>
             </div>
           </div>
-          <div style="font-size:11.5px; color:#cbd5e1; background:rgba(20,28,38,0.85); border:1px solid rgba(148,163,184,0.25); border-radius:8px; padding:9px 11px; line-height:1.55;">
+          <div>
+            <div style="font-size:12.5px; font-weight:800; color:#f9a8d4; margin-bottom:6px;">④ VR リロード方式（銃把持手の B / Y ボタン）</div>
+            <div class="mode-switch-row">
+              <button class="mode-btn active" data-vr-reload="auto">🔘 ワンボタン自動リロード</button>
+              <button class="mode-btn" data-vr-reload="manual">✋ 手動リロード（胸ポーチから装填）</button>
+            </div>
+          </div>
+          <div style="font-size:11.5px; color:#cbd5e1; background:rgba(20,28,38,0.85); border:1px solid rgba(148,163,184,0.25); padding:9px 11px; line-height:1.55;">
             💡 <b>VR物理ギミックはどの設定でも有効：</b><br>
-            ・右ドアレバーをグリップ長押し（0.35秒）で <b>降車</b><br>
-            ・中央カセットラジオを手でタッチ/グリップで <b>チャンネル切替</b><br>
-            ・サイドブレーキを掴んで上下に動かすと <b>ON / OFF</b>
+            ・胸ホルスターをグリップ長押しで<b>抜銃</b>（離すと自動収納）／両手添え・前部グリップで反動軽減<br>
+            ・右ドアレバーをグリップ長押し（0.35秒）で<b>降車</b> ／ 中央ラジオ直接タッチで<b>チャンネル切替</b>
           </div>
         </div>
       </div>

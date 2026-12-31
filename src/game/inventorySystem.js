@@ -69,6 +69,42 @@ export const ITEM_CATALOG = {
     cells: [[0, 0], [1, 0], [2, 0]],
     usable: false,
   },
+  wpn_revolver: {
+    kind: 'wpn_revolver',
+    name: 'サバイバル・リボルバー (.357)',
+    shortName: 'リボルバー',
+    desc: '6発装填・片手持ち対応の万能サイドアーム（荷台から装備切替可）',
+    color: '#475569',
+    icon: '🔫',
+    cells: [[0, 0], [1, 0]],
+    usable: false,
+    isWeapon: true,
+    weaponId: 'revolver',
+  },
+  wpn_shotgun: {
+    kind: 'wpn_shotgun',
+    name: '二連散弾銃 (12G 中折れ式)',
+    shortName: '二連散弾銃',
+    desc: '2発装填・6ペレット近距離最強の散弾銃（両手持ち対応・荷台から装備切替可）',
+    color: '#7c2d12',
+    icon: '💥',
+    cells: [[0, 0], [1, 0], [2, 0]],
+    usable: false,
+    isWeapon: true,
+    weaponId: 'shotgun',
+  },
+  wpn_rifle: {
+    kind: 'wpn_rifle',
+    name: 'ボルトアクション猟銃 (.308)',
+    shortName: 'ボルト猟銃',
+    desc: '5発装填・高威力遠距離狙撃ライフル（両手持ち対応・荷台から装備切替可）',
+    color: '#3f6212',
+    icon: '🎯',
+    cells: [[0, 0], [1, 0], [2, 0], [3, 0]],
+    usable: false,
+    isWeapon: true,
+    weaponId: 'rifle',
+  },
 };
 
 export function getGridDimensions(upgrades) {
@@ -109,9 +145,12 @@ export class CargoInventory {
   resetStarterLoadout() {
     this.upgrades = { armor: 0, engine: 0, rack: 0, snorkel: 0 };
     this.items = [];
+    // Starter: Revolver equipped on chest holster; Rifle (4x1) & Shotgun (3x1) + supplies fit cleanly in 4x4 bed!
+    this.addItemAutoFit('wpn_rifle');
+    this.addItemAutoFit('wpn_shotgun');
+    this.addItemAutoFit('medkit');
     this.addItemAutoFit('fuel');
     this.addItemAutoFit('ammo');
-    this.addItemAutoFit('medkit');
   }
 
   get dims() {
