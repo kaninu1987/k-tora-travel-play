@@ -362,19 +362,23 @@ function getFoliageAssets() {
 }
 
 /**
- * Computes continuous 3D mountain valley & embankment height around the road.
+ * Computes continuous 3D terrain height around the road for all 4 biomes:
+ *  - mountain_pass: steep forested embankments & alpine ridges
+ *  - plains       : gentle rolling open grassland (fully drivable off-road!)
+ *  - desert       : sweeping golden sand dunes (fully drivable off-road!)
+ *  - ruined_city  : flat cracked urban concrete plateau
  */
-export function sampleValleyTerrainY(x, z, roadHalfWidth, getCenterX, getRoadY, stageLength, flatZones = null) {
+export function sampleValleyTerrainY(x, z, roadHalfWidth, getCenterX, getRoadY, stageLength, flatZones = null, biome = 'mountain_pass') {
   const cx = getCenterX(z);
   const roadY = getRoadY(z);
   const distFromEdge = Math.abs(x - cx) - (roadHalfWidth + 1.4);
 
-  // Smooth clearing blend for Driving School HQ yard & Abandoned Konbini parking lots
+  // Smooth clearing blend for buildings, branch roads, and parking lots
   let clearFactor = 1.0;
   if (flatZones) {
     for (const fz of flatZones) {
       const d = Math.hypot(x - fz.x, z - fz.z);
-      if (d < fz.radius) return roadY - 0.14;
+      if (d < fz.radius) return (fz.y !== undefined ? fz.y : roadY) - 0.14;
       if (d < fz.radius + 9) {
         const t = (d - fz.radius) / 9;
         clearFactor = Math.min(clearFactor, t * t * (3 - 2 * t));
@@ -382,17 +386,39 @@ export function sampleValleyTerrainY(x, z, roadHalfWidth, getCenterX, getRoadY, 
     }
   }
 
-  // Beyond goal horizon: rising dramatic mountain backdrop
+  // Beyond goal horizon: rising backdrop
   const beyondGoal = Math.max(0, -z - (stageLength + 25));
-  const horizonClimb = beyondGoal > 0 ? Math.pow(beyondGoal / 32, 1.35) * 14 * (0.7 + 0.4 * Math.abs(fbm2(x * 0.7, z * 0.7))) : 0;
+  const horizonScale = biome === 'plains' ? 5.5 : biome === 'desert' ? 8.5 : biome === 'ruined_city' ? 4.0 : 14.0;
+  const horizonClimb = beyondGoal > 0 ? Math.pow(beyondGoal / 32, 1.35) * horizonScale * (0.7 + 0.4 * Math.abs(fbm2(x * 0.7, z * 0.7))) : 0;
 
   if (distFromEdge <= 0) {
     return roadY - 0.14 + horizonClimb * 0.25;
   }
 
-  // Smooth natural embankment rising beside the road -> forested valley walls -> alpine ridges
   const bank = Math.min(1, distFromEdge / 14);
   const bankSmooth = bank * bank * (3 - 2 * bank);
+
+  if (biome === 'plains') {
+    // Open drivable rolling meadow! Gentle hills up to ~2.2m, distant ridge only far out (>78m)
+    const gentleRoll = fbm2(x * 0.65, z * 0.65) * 1.45;
+    const farRim = Math.pow(Math.max(0, distFromEdge - 78) / 34, 1.35) * 9.0;
+    return roadY - 0.14 + (bankSmooth * gentleRoll + farRim) * clearFactor + horizonClimb;
+  }
+
+  if (biome === 'desert') {
+    // Sweeping sand dunes (drivable in 4WD!), distant mesa rim > 82m
+    const duneWave = Math.sin(x * 0.045 + z * 0.032) * 1.35 + fbm2(x * 0.55, z * 0.55) * 1.25;
+    const farMesa = Math.pow(Math.max(0, distFromEdge - 82) / 30, 1.4) * 12.0;
+    return roadY - 0.14 + (bankSmooth * duneWave + farMesa) * clearFactor + horizonClimb;
+  }
+
+  if (biome === 'ruined_city') {
+    // Flat urban concrete lots with subtle rubble undulations
+    const rubble = fbm2(x * 1.1, z * 1.1) * 0.35;
+    return roadY - 0.14 + bankSmooth * rubble * clearFactor + horizonClimb * 0.4;
+  }
+
+  // Default: mountain_pass — dramatic forested embankments & valley walls
   const sideAsym = x > cx ? 1.12 : 0.92;
   const rollingHills = (fbm2(x, z) * 0.5 + 0.5) * (5.5 + distFromEdge * 0.36) * sideAsym;
   const ridgeWall = Math.pow(Math.max(0, distFromEdge - 14) / 26, 1.42) * 13.5 * (0.65 + 0.45 * (fbm2(x * 0.45, z * 0.45) * 0.5 + 0.5));
@@ -400,14 +426,14 @@ export function sampleValleyTerrainY(x, z, roadHalfWidth, getCenterX, getRoadY, 
 }
 
 /**
- * Builds continuous 3D sculpted PBR mountain valley terrain with biome vertex shading
- * (mossy roadside -> dark cedar forest slopes -> rocky mountain cliffs).
+ * Builds continuous 3D sculpted PBR terrain with biome-specific vertex shading
+ * (Mountain forest / Open Plains / Golden Desert Dunes / Cracked Ruined City).
  */
-export function buildSculptedValleyTerrain(stageLength, roadHalfWidth, getCenterX, getRoadY, groundTex, flatZones = null) {
-  const width = 220;
-  const len = stageLength + 210;
-  const segX = 56;
-  const segZ = Math.min(180, Math.max(84, Math.round(len / 5)));
+export function buildSculptedValleyTerrain(stageLength, roadHalfWidth, getCenterX, getRoadY, groundTex, flatZones = null, biome = 'mountain_pass') {
+  const width = biome === 'plains' || biome === 'desert' ? 280 : 240;
+  const len = stageLength + 220;
+  const segX = 64;
+  const segZ = Math.min(200, Math.max(96, Math.round(len / 6)));
 
   const geo = new THREE.PlaneGeometry(width, len, segX, segZ);
   geo.rotateX(-Math.PI / 2);
@@ -420,7 +446,7 @@ export function buildSculptedValleyTerrain(stageLength, roadHalfWidth, getCenter
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i) + zOffset;
-    const y = sampleValleyTerrainY(x, z, roadHalfWidth, getCenterX, getRoadY, stageLength, flatZones);
+    const y = sampleValleyTerrainY(x, z, roadHalfWidth, getCenterX, getRoadY, stageLength, flatZones, biome);
     pos.setXYZ(i, x, y, z);
 
     const cx = getCenterX(z);
@@ -428,7 +454,16 @@ export function buildSculptedValleyTerrain(stageLength, roadHalfWidth, getCenter
     const elevRel = y - getRoadY(z);
     const n = fbm2(x * 1.4, z * 1.4) * 0.5 + 0.5;
 
-    if (elevRel > 18) {
+    if (biome === 'desert') {
+      // Warm golden ochre sand dunes & sun-baked clay
+      tmpColor.setHSL(0.09 + n * 0.03, 0.52 - n * 0.10, 0.46 + n * 0.14);
+    } else if (biome === 'plains') {
+      // Sunlit golden-green overgrown savanna & wild meadows
+      tmpColor.setHSL(0.20 + n * 0.07, 0.36, 0.33 + n * 0.12);
+    } else if (biome === 'ruined_city') {
+      // Weathered grey-olive cracked concrete slabs with moss patches
+      tmpColor.setHSL(0.24, 0.08 + n * 0.08, 0.28 + n * 0.10);
+    } else if (elevRel > 18) {
       // Distant rocky forested mountain peaks
       tmpColor.setHSL(0.32 - n * 0.06, 0.22, 0.24 + n * 0.08);
     } else if (dist > 14 && n > 0.64) {
@@ -449,14 +484,14 @@ export function buildSculptedValleyTerrain(stageLength, roadHalfWidth, getCenter
   const pbr = getPbrMaterialSuite();
   const gTex = groundTex.clone();
   gTex.needsUpdate = true;
-  gTex.repeat.set(34, Math.ceil(len / 5));
+  gTex.repeat.set(42, Math.ceil(len / 5));
 
   const mat = new THREE.MeshStandardMaterial({
-    map: gTex,
+    map: biome === 'desert' ? null : gTex,
     normalMap: pbr.terrainNormal,
-    normalScale: new THREE.Vector2(1.5, 1.5),
+    normalScale: new THREE.Vector2(biome === 'desert' ? 0.9 : 1.5, biome === 'desert' ? 0.9 : 1.5),
     vertexColors: true,
-    roughness: 0.94,
+    roughness: biome === 'desert' ? 0.96 : 0.94,
     metalness: 0.02,
   });
 
@@ -661,6 +696,93 @@ export function buildPowerLineNetwork(poleAnchors) {
         const geo = new THREE.BufferGeometry().setFromPoints(pts);
         group.add(new THREE.Line(geo, wireMat));
       }
+    }
+  }
+  return group;
+}
+
+/**
+ * Desert biome props: saguaro-style desert cacti, red-sandstone outcrops & weathered wrecks.
+ */
+export function buildDesertScenery(stageLength, roadHalfWidth, getCenterX, getRoadY, flatZones = null) {
+  const group = new THREE.Group();
+  const rand = seededRand(Math.round(stageLength * 19 + 551));
+  const cactusMat = new THREE.MeshStandardMaterial({ color: '#3b6b3a', roughness: 0.88, metalness: 0.02 });
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#a8754c', roughness: 0.94, metalness: 0.03 });
+  const rustMat = new THREE.MeshStandardMaterial({ color: '#7c3f26', roughness: 0.82, metalness: 0.35 });
+
+  const count = 95;
+  for (let i = 0; i < count; i++) {
+    const z = -15 - rand() * (stageLength + 20);
+    const cx = getCenterX(z);
+    const side = i % 2 === 0 ? 1 : -1;
+    const x = cx + side * (roadHalfWidth + 10 + rand() * 64);
+    if (flatZones && flatZones.some((fz) => Math.hypot(x - fz.x, z - fz.z) < fz.radius + 4)) continue;
+    const y = sampleValleyTerrainY(x, z, roadHalfWidth, getCenterX, getRoadY, stageLength, flatZones, 'desert');
+
+    if (i % 4 === 0) {
+      // Red sandstone desert outcrop
+      const r = 1.4 + rand() * 2.8;
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), rockMat);
+      m.position.set(x, y + r * 0.45, z);
+      m.scale.set(1.4, 0.72, 1.1);
+      m.rotation.y = rand() * Math.PI;
+      group.add(m);
+    } else if (i % 9 === 0) {
+      // Rusted desert car husk
+      const husk = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.95, 3.6), rustMat);
+      husk.position.set(x, y + 0.42, z);
+      husk.rotation.set(0.08, rand() * Math.PI, -0.14);
+      group.add(husk);
+    } else {
+      // Tall branched desert cactus
+      const cG = new THREE.Group();
+      const h = 1.8 + rand() * 1.9;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, h, 7), cactusMat);
+      trunk.position.y = h * 0.5;
+      cG.add(trunk);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.14, h * 0.42, 6), cactusMat);
+      arm.position.set(0.32, h * 0.58, 0);
+      arm.rotation.z = -0.35;
+      cG.add(arm);
+      cG.position.set(x, y, z);
+      cG.rotation.y = rand() * Math.PI * 2;
+      group.add(cG);
+    }
+  }
+  return group;
+}
+
+/**
+ * Ruined City biome backdrop: weathered abandoned Japanese concrete apartment shells flanking the avenue.
+ */
+export function buildRuinedCityBlocks(stageLength, roadHalfWidth, getCenterX, getRoadY, flatZones = null) {
+  const group = new THREE.Group();
+  const rand = seededRand(Math.round(stageLength * 31 + 919));
+  const concMat1 = new THREE.MeshStandardMaterial({ color: '#5c6470', roughness: 0.92, metalness: 0.05 });
+  const concMat2 = new THREE.MeshStandardMaterial({ color: '#71717a', roughness: 0.90, metalness: 0.06 });
+  const winMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.6, metalness: 0.2 });
+
+  for (let z = -30; z >= -stageLength + 20; z -= 28) {
+    const cx = getCenterX(z);
+    for (const side of [-1, 1]) {
+      const dist = roadHalfWidth + 16 + rand() * 16;
+      const x = cx + side * dist;
+      if (flatZones && flatZones.some((fz) => Math.hypot(x - fz.x, z - fz.z) < fz.radius + 9)) continue;
+      const y = sampleValleyTerrainY(x, z, roadHalfWidth, getCenterX, getRoadY, stageLength, flatZones, 'ruined_city');
+      const bw = 9 + rand() * 7;
+      const bd = 10 + rand() * 8;
+      const bh = 8 + rand() * 16;
+      const bldg = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), rand() < 0.5 ? concMat1 : concMat2);
+      bldg.position.set(x, y + bh * 0.5, z);
+      bldg.castShadow = true;
+      bldg.receiveShadow = true;
+      group.add(bldg);
+
+      // Dark broken window bands facing the road
+      const winBand = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.14, bh * 0.68, bd * 0.72), winMat);
+      winBand.position.set(x, y + bh * 0.52, z);
+      group.add(winBand);
     }
   }
   return group;

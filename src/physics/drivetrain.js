@@ -143,6 +143,8 @@ export function stepVehiclePhysics(v, inputs, dt) {
   const events = {
     stalledNow: false,
     fuelDepletedNow: false,
+    oilDepletedNow: false,
+    oilDryDamage: 0,
     hydrolockedNow: false,
     mudRockProgress: false,
     revMatchEvent: 'none',
@@ -165,6 +167,13 @@ export function stepVehiclePhysics(v, inputs, dt) {
     clutchPeakTorque,
     drivetrainEfficiency,
   } = DRIVETRAIN_CONSTANTS;
+
+  const fx = inputs.faultEffects || {};
+  const steerDrift = fx.steerDrift || 0;
+  const rollDragAdd = fx.rollDragAdd || 0;
+  const oilDrainMult = fx.oilDrainMult || 1.0;
+  const clutchTorqueMult = fx.clutchTorqueMult || 1.0;
+  const brakeMult = fx.brakeMult || 1.0;
 
   v.throttle = Math.max(0, Math.min(1, inputs.throttle));
   v.brake = Math.max(0, Math.min(1, inputs.brake));
@@ -213,20 +222,35 @@ export function stepVehiclePhysics(v, inputs, dt) {
     v.waterIntakeLevel = Math.max(0, (v.waterIntakeLevel || 0) - 0.55 * dt);
   }
 
-  // Fuel consumption (4WD adds realistic +16% drivetrain friction fuel burn)
+  // Fuel & Engine Oil consumption (4WD adds realistic +16% fuel burn; oil leak fault burns oil 2.35x faster!)
+  if (v.oil === undefined) v.oil = 100;
   if (v.engineOn && inputs.consumeFuel) {
     const rpmFactor = 0.22 + (v.rpm / 6500) * 0.45 + v.throttle * 0.48;
     const wdMult = is4WD ? 1.16 : 1.0;
     const diffFuelMult = inputs.fuelMult ?? 1.0;
-    v.fuel = Math.max(0, v.fuel - rpmFactor * 0.62 * wdMult * diffFuelMult * dt);
+    v.fuel = Math.max(0, v.fuel - rpmFactor * 0.52 * wdMult * diffFuelMult * dt);
     if (v.fuel <= 0) {
       v.engineOn = false;
       events.fuelDepletedNow = true;
     }
+
+    const prevOil = v.oil;
+    const oilRate = (0.16 + (v.rpm / 6500) * 0.24) * oilDrainMult * diffFuelMult;
+    v.oil = Math.max(0, v.oil - oilRate * dt);
+    if (prevOil > 0 && v.oil <= 0) {
+      events.oilDepletedNow = true;
+    }
+    if (v.oil <= 0 && v.rpm > 1200) {
+      events.oilDryDamage = 2.6 * dt;
+      v.shakeTimer = Math.max(v.shakeTimer, 0.12);
+    }
   }
+  const oilPowerMult = v.oil <= 0 ? 0.56 : v.oil < 15 ? 0.84 : 1.0;
 
   const isRain = inputs.weather === 'rain';
   const isMud = surface === 'mud';
+  const isSand = surface === 'sand';
+  const isGrass = surface === 'grass';
   const mudSink = v.mudSink || 0;
   const surfaceGrip = isMud
     ? Math.max(0.28, 0.46 - mudSink * 0.14)
@@ -234,20 +258,29 @@ export function stepVehiclePhysics(v, inputs, dt) {
       ? 0.52
       : surface === 'puddle'
         ? 0.56
-        : surface === 'dirt'
-          ? 0.72
-          : 1.0;
+        : isSand
+          ? (is4WD ? 0.78 : 0.60)
+          : isGrass
+            ? (is4WD ? 0.84 : 0.74)
+            : surface === 'dirt'
+              ? 0.72
+              : 1.0;
   const tireGrip = (isRain && !isMud ? 0.64 : isRain && isMud ? 0.88 : 1.0) * surfaceGrip;
   const drivenWeightShare = is4WD ? 0.84 : 0.56;
-  const surfaceRollDrag = isMud
-    ? 440 + mudSink * 1020
-    : surface === 'dirt'
-      ? 295
-      : waterDepth >= 0.25
-        ? 240 + waterDepth * 260
-        : 145;
+  const surfaceRollDrag =
+    (isMud
+      ? 440 + mudSink * 1020
+      : isSand
+        ? (is4WD ? 215 : 430)
+        : isGrass
+          ? 225
+          : surface === 'dirt'
+            ? 295
+            : waterDepth >= 0.25
+              ? 240 + waterDepth * 260
+              : 145) + rollDragAdd;
   const puddleSplashDrag = (surface === 'puddle' ? 16.0 : 0) + (isMud ? 22.0 + mudSink * 28.0 : 0) + waterDepth * 44.0;
-  const wheelspinTractionRetention = isMud ? 0.56 : 0.84;
+  const wheelspinTractionRetention = isMud ? 0.56 : isSand ? 0.72 : 0.84;
 
   const substeps = Math.max(4, Math.ceil(dt * 240));
   const subDt = dt / substeps;
@@ -274,7 +307,7 @@ export function stepVehiclePhysics(v, inputs, dt) {
     if (v.engineOn && v.fuel > 0) {
       const currentRpm = omegaE * RAD_TO_RPM;
       const revCut = currentRpm >= revLimiterRpm ? 0 : 1;
-      const peak = enginePeakTorque(currentRpm, inputs.engineUpgrade || 0);
+      const peak = enginePeakTorque(currentRpm, inputs.engineUpgrade || 0) * oilPowerMult;
       const tCombust = peak * v.throttle * revCut;
       const tIacv = idleControlTorque(currentRpm, v.throttle);
       const tFric = engineFrictionTorque(currentRpm) * (1 - 0.72 * v.throttle);
@@ -283,9 +316,9 @@ export function stepVehiclePhysics(v, inputs, dt) {
       tEngine = -engineFrictionTorque(Math.max(0, omegaE * RAD_TO_RPM)) * 1.45;
     }
 
-    // 2. Dry Single-Plate Friction Clutch
+    // 2. Dry Single-Plate Friction Clutch (reduced capacity if slipping_clutch fault is active!)
     let tClutch = 0;
-    const tClutchMax = coupling * clutchPeakTorque;
+    const tClutchMax = coupling * clutchPeakTorque * clutchTorqueMult;
 
     if (v.gear !== 0 && tClutchMax > 0.01) {
       const deltaOmega = omegaE - transInputOmega;
@@ -368,7 +401,7 @@ export function stepVehiclePhysics(v, inputs, dt) {
     const fAero = -(0.58 + puddleSplashDrag) * speed * Math.abs(speed);
     const fRoll = Math.abs(speed) > 0.02 ? -Math.sign(speed) * surfaceRollDrag : 0;
 
-    const maxFootBrakeForce = vehicleMass * (isRain ? 7.8 : 11.8) * v.brake;
+    const maxFootBrakeForce = vehicleMass * (isRain ? 7.8 : 11.8) * v.brake * brakeMult;
     const maxHandbrakeForce = v.handbrake ? vehicleMass * 7.6 : 0;
     const totalBrakeCapacity = maxFootBrakeForce + maxHandbrakeForce;
 
@@ -459,23 +492,25 @@ export function stepVehiclePhysics(v, inputs, dt) {
     if (v.mudSink < 0.05) v.lastMudMoveDir = 0;
   }
 
-  // 5. Ackermann Bicycle Steering (Unconstrained 360 deg!)
+  // 5. Ackermann Bicycle Steering (Unconstrained 360 deg + junker bent-shaft/puncture pull drift!)
   const speedRatio = Math.min(1, Math.abs(v.speed) / 26);
   const maxAngleAtSpeed = maxSteerAngle * (1 - 0.58 * speedRatio);
-  const targetSteerAngle = v.steer * maxAngleAtSpeed;
+  const driftBias = Math.abs(v.speed) > 0.5 ? steerDrift * Math.min(1, Math.abs(v.speed) / 5.0) : 0;
+  const effectiveSteer = Math.max(-1.12, Math.min(1.12, v.steer + driftBias));
+  const targetSteerAngle = effectiveSteer * maxAngleAtSpeed;
   v.steerAngle += (targetSteerAngle - v.steerAngle) * Math.min(1, dt * 11);
 
   const mudSteerDrag = isMud ? Math.max(0.55, 1.0 - (v.mudSink || 0) * 0.42) : 1.0;
   const yawRate = (v.speed / wheelbase) * Math.tan(v.steerAngle) * (isRain ? 0.86 : 1.0) * mudSteerDrag;
   v.heading += yawRate * dt;
 
-  if ((isRain || isMud) && Math.abs(v.speed) > (isMud ? 1.5 : 6)) {
-    v.lateralVel += -Math.sin(v.steerAngle) * Math.abs(v.speed) * 0.14 * dt;
+  if ((isRain || isMud || isSand) && Math.abs(v.speed) > (isMud ? 1.5 : 6)) {
+    v.lateralVel += -Math.sin(v.steerAngle) * Math.abs(v.speed) * (isSand ? 0.09 : 0.14) * dt;
     if (wheelspinFlag) {
       v.lateralVel += (Math.sin(v.odometer * 3.1) * (isMud ? 0.75 : 0.4) + v.steer * 0.7) * dt;
     }
   }
-  v.lateralVel *= Math.exp(-(isRain || isMud ? 2.6 : 9.0) * dt);
+  v.lateralVel *= Math.exp(-(isRain || isMud ? 2.6 : isSand ? 5.2 : 9.0) * dt);
 
   const dx = (-Math.sin(v.heading) * v.speed + Math.cos(v.heading) * v.lateralVel) * dt;
   const dz = (-Math.cos(v.heading) * v.speed - Math.sin(v.heading) * v.lateralVel) * dt;
@@ -540,6 +575,7 @@ export function createInitialVehicleState() {
     gearGrindFlash: 0,
     shakeTimer: 0,
     fuel: 100,
+    oil: 100,
     hull: 100,
     maxHull: 100,
     wiperPhase: 0,

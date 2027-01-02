@@ -19,6 +19,8 @@ function getSharedMaterials() {
   if (getSharedMaterials._cache) return getSharedMaterials._cache;
   getSharedMaterials._cache = {
     fuel: new THREE.MeshPhysicalMaterial({ color: '#dc2626', roughness: 0.36, metalness: 0.25, clearcoat: 0.5 }),
+    oil: new THREE.MeshPhysicalMaterial({ color: '#d97706', roughness: 0.32, metalness: 0.22, clearcoat: 0.45 }),
+    oilDark: new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.35 }),
     capYellow: new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 }),
     ammo: new THREE.MeshStandardMaterial({ color: '#4d5d3b', roughness: 0.72, metalness: 0.32 }),
     brass: new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.35, metalness: 0.78 }),
@@ -54,6 +56,18 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.05, 10), m.capYellow);
     cap.position.set(w * 0.24, h + 0.025, -l * 0.22);
     group.add(body, handle, cap);
+  } else if (kind === 'engine_oil') {
+    // Amber 4L Engine Oil Can with dark label band & black cap
+    const h = 0.30;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m.oil);
+    body.position.y = h * 0.5;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const label = new THREE.Mesh(new THREE.BoxGeometry(w + 0.008, h * 0.42, l + 0.008), m.oilDark);
+    label.position.y = h * 0.48;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.045, 10), m.oilDark);
+    cap.position.set(0, h + 0.022, -l * 0.22);
+    group.add(body, label, cap);
   } else if (kind === 'ammo') {
     // Olive military ammo crate with brass latches
     const h = 0.22;
@@ -206,4 +220,27 @@ export function syncCargoBed3D(cargoGroup, inventory, showGrid = false) {
     mesh.position.set(centerX, BED_FLOOR_Y, centerZ);
     cargoGroup.add(mesh);
   }
+}
+
+/**
+ * Builds a physical 3D pickup / two-hand carryable prop mesh matching the exact cargo bed visuals!
+ */
+export function buildCarryableItemMesh(kind, withGlowRing = false) {
+  const relCells = getRotatedCells(kind, 0);
+  const maxC = Math.max(...relCells.map((p) => p[0]));
+  const maxR = Math.max(...relCells.map((p) => p[1]));
+  const cellW = 0.24;
+  const cellL = 0.24;
+  const mesh = buildItemMesh(kind, (maxC + 1) * cellW, (maxR + 1) * cellL, cellW, cellL, relCells);
+  if (withGlowRing) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.28, 0.36, 18),
+      new THREE.MeshBasicMaterial({ color: '#facc15', side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.02;
+    ring.name = 'ItemGlowRing';
+    mesh.add(ring);
+  }
+  return mesh;
 }

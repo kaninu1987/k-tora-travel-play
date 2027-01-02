@@ -1,4 +1,5 @@
 import { ITEM_CATALOG, getRotatedCells } from '../game/inventorySystem.js';
+import { FAULT_CATALOG, formatFaultLabel } from '../game/truckFaults.js';
 
 export const HARUKA_PORTRAIT_MAP = {
   normal: 'assets/ui/haruka_portrait.png',
@@ -66,7 +67,9 @@ export class GameUiOverlay {
     this.hGearBtns = Array.from(document.querySelectorAll('.h-gear-btn'));
 
     this.fuelBarEl = document.getElementById('dash-fuel-fill');
+    this.oilBarEl = document.getElementById('dash-oil-fill');
     this.hullBarEl = document.getElementById('dash-hull-fill');
+    this.faultsEl = document.getElementById('dash-faults');
     this.biteBarEl = document.getElementById('dash-bite-fill');
     this.clutchBadgeEl = document.getElementById('dash-clutch');
     this.slopeBadgeEl = document.getElementById('dash-slope');
@@ -156,6 +159,10 @@ export class GameUiOverlay {
     document.getElementById('btn-retry-tut')?.addEventListener('click', () => this.cb.onRetryTutorial());
     document.getElementById('btn-open-inv')?.addEventListener('click', () => this.cb.onToggleInventory());
     document.getElementById('btn-close-inv')?.addEventListener('click', () => this.cb.onToggleInventory());
+    document.getElementById('btn-map-open')?.addEventListener('click', () => this.cb.onToggleMap?.());
+    document.getElementById('minimap-box')?.addEventListener('click', () => this.cb.onToggleMap?.());
+    document.getElementById('btn-close-map')?.addEventListener('click', () => this.cb.onToggleMap?.(false));
+    document.getElementById('vbtn-drop-item')?.addEventListener('click', () => this.cb.onDropCarriedItem?.());
     document.getElementById('btn-dismount')?.addEventListener('click', () => this.cb.onDismountOrBoard());
     document.getElementById('btn-fps-board')?.addEventListener('click', () => this.cb.onDismountOrBoard());
     document.getElementById('btn-fps-inv')?.addEventListener('click', () => this.cb.onToggleInventory());
@@ -631,17 +638,19 @@ export class GameUiOverlay {
     }
   }
 
-  updateNavGuide(visible, label, distMeters, relAngleRad) {
-    const navEl = document.getElementById('nav-guide');
+  updateNavGuide(visible, label, distMeters, relAngleRad, compassCardinal = 'N (北)') {
+    const boxEl = document.getElementById('minimap-box');
     const arrowEl = document.getElementById('nav-arrow');
     const labelEl = document.getElementById('nav-label');
     const distEl = document.getElementById('nav-dist');
-    if (!navEl) return;
-    navEl.classList.toggle('hidden', !visible);
+    const cardEl = document.getElementById('compass-cardinal');
+    if (!boxEl) return;
+    boxEl.classList.toggle('hidden', !visible);
     if (!visible) return;
-    labelEl.textContent = label;
-    distEl.textContent = `${Math.max(0, Math.round(distMeters))}m`;
-    arrowEl.style.transform = `rotate(${((relAngleRad * 180) / Math.PI).toFixed(1)}deg)`;
+    if (cardEl) cardEl.textContent = compassCardinal;
+    if (labelEl) labelEl.textContent = label;
+    if (distEl) distEl.textContent = `${Math.max(0, Math.round(distMeters))}m`;
+    if (arrowEl) arrowEl.style.transform = `rotate(${((relAngleRad * 180) / Math.PI).toFixed(1)}deg)`;
   }
 
   setCtrlSettingsUi(transmissionMode, vrPrefs) {
@@ -659,8 +668,8 @@ export class GameUiOverlay {
     }
   }
 
-  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false, merchantActive = false, tipsOpen = false, ctrlOpen = false) {
-    const modalBusy = inventoryOpen || encounterActive || storyActive || merchantActive || tipsOpen || ctrlOpen;
+  updateScreenVisibility(screen, phase, inventoryOpen, encounterActive = false, storyActive = false, merchantActive = false, tipsOpen = false, ctrlOpen = false, mapOpen = false) {
+    const modalBusy = inventoryOpen || encounterActive || storyActive || merchantActive || tipsOpen || ctrlOpen || mapOpen;
     this.titleEl.classList.toggle('hidden', screen !== 'title');
     this.hudTopEl.classList.toggle('hidden', screen !== 'playing');
     this.dialogueEl.classList.toggle('hidden', screen !== 'playing' || phase === 'route_select' || modalBusy);
@@ -673,31 +682,48 @@ export class GameUiOverlay {
     this.invModalEl.classList.toggle('hidden', screen !== 'playing' || !inventoryOpen);
     this.routeModalEl.classList.toggle(
       'hidden',
-      screen !== 'playing' || phase !== 'route_select' || storyActive || merchantActive || inventoryOpen || tipsOpen || ctrlOpen
+      screen !== 'playing' || phase !== 'route_select' || storyActive || merchantActive || inventoryOpen || tipsOpen || ctrlOpen || mapOpen
     );
     this.encounterModalEl.classList.toggle('hidden', screen !== 'playing' || !encounterActive);
     document.getElementById('story-modal')?.classList.toggle('hidden', screen !== 'playing' || !storyActive);
     document.getElementById('merchant-modal')?.classList.toggle('hidden', screen !== 'playing' || !merchantActive);
     document.getElementById('tips-modal')?.classList.toggle('hidden', !tipsOpen);
     document.getElementById('ctrl-modal')?.classList.toggle('hidden', !ctrlOpen);
+    document.getElementById('map-modal')?.classList.toggle('hidden', !mapOpen);
+    if (modalBusy || screen !== 'playing' || phase === 'route_select') {
+      document.getElementById('minimap-box')?.classList.add('hidden');
+    }
     this.endModalEl.classList.toggle('hidden', screen !== 'gameover' && screen !== 'victory');
   }
 
-  renderMerchant(junk, inv, vehicle, onBuy, onSell) {
+  renderMerchant(junk, inv, vehicle, onBuy, onSell, faults = []) {
     const balEl = document.getElementById('merchant-balance');
     const buyEl = document.getElementById('merchant-buy-list');
     const sellEl = document.getElementById('merchant-sell-list');
     if (!balEl || !buyEl || !sellEl) return;
 
-    balEl.textContent = `所持 🔩 鉄クズ: ${junk}（燃料 ${Math.round(vehicle.fuel)}% / 耐久 ${Math.round(vehicle.hull)}/${vehicle.maxHull}）`;
+    balEl.textContent = `所持 🔩 鉄クズ: ${junk}（燃料 ${Math.round(vehicle.fuel)}% / オイル ${Math.round(vehicle.oil ?? 100)}% / 耐久 ${Math.round(vehicle.hull)}/${vehicle.maxHull}）`;
 
     const buyCatalog = [
+      ...faults.map((f) => {
+        const def = FAULT_CATALOG[f.id];
+        return {
+          id: `fix_${f.id}`,
+          icon: def?.icon || '🔧',
+          name: `【修理】${formatFaultLabel(f)} を完治`,
+          price: def?.merchantCost ?? 30,
+          isFaultFix: true,
+          faultId: f.id,
+        };
+      }),
       { id: 'svc_fuel', icon: '⛽', name: '燃料たっぷり給油 (+45%)', price: 25 },
+      { id: 'svc_oil', icon: '🛢', name: 'エンジンオイル交換 (+65%)', price: 20 },
       { id: 'svc_repair', icon: '🔧', name: '車体フル点検修理 (+45)', price: 25 },
+      { id: 'item_engine_oil', icon: '🛢', name: '予備オイル缶 (荷台へ)', price: 22 },
       { id: 'item_ammo', icon: '🔫', name: '弾薬ボックス (+18発)', price: 20 },
       { id: 'item_medkit', icon: '➕', name: '救急キット (荷台へ)', price: 25 },
-      { id: 'item_scrap', icon: '🛡️', name: '装甲スクラップ (改造素材)', price: 40 },
-      { id: 'item_engine_part', icon: '⚙️', name: 'エンジン部品 (改造素材)', price: 45 },
+      { id: 'item_scrap', icon: '🛡️', name: '装甲スクラップ (改造・修理材)', price: 40 },
+      { id: 'item_engine_part', icon: '⚙️', name: 'エンジン部品 (改造・修理材)', price: 45 },
       { id: 'item_rifle_mod', icon: '🎯', name: '強化バレル (銃威力+40%)', price: 70 },
     ];
     buyEl.innerHTML = '';
@@ -706,7 +732,7 @@ export class GameUiOverlay {
       const row = document.createElement('div');
       row.className = 'upgrade-row';
       row.innerHTML = `
-        <div style="font-size:12px; font-weight:700; color:#f1f5f9;">${offer.icon} ${offer.name}</div>
+        <div style="font-size:12px; font-weight:700; color:${offer.isFaultFix ? '#fca5a5' : '#f1f5f9'};">${offer.icon} ${offer.name}</div>
         <button class="mini-btn ${canBuy ? 'accent' : ''}" ${canBuy ? '' : 'disabled'}>🔩 ${offer.price}</button>
       `;
       row.querySelector('button')?.addEventListener('click', () => onBuy(offer));
@@ -715,6 +741,7 @@ export class GameUiOverlay {
 
     const sellPrices = {
       fuel: 20,
+      engine_oil: 18,
       ammo: 15,
       repair: 25,
       medkit: 20,
@@ -723,10 +750,11 @@ export class GameUiOverlay {
       rifle_mod: 50,
     };
     sellEl.innerHTML = '';
-    if (!inv.items.length) {
+    const sellable = inv.items.filter((it) => !ITEM_CATALOG[it.kind]?.isWeapon);
+    if (!sellable.length) {
       sellEl.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:8px;">荷台に売却できる物資がありません。</div>';
     } else {
-      for (const it of inv.items) {
+      for (const it of sellable) {
         const tpl = ITEM_CATALOG[it.kind];
         const val = sellPrices[it.kind] ?? 15;
         const row = document.createElement('div');
@@ -818,9 +846,10 @@ export class GameUiOverlay {
       card.className = 'route-card';
       const stars = '★'.repeat(r.danger) + '☆'.repeat(3 - r.danger);
       card.innerHTML = `
-        <div class="route-head"><span>${r.name}</span><span>危険度 ${stars}</span></div>
+        <div class="route-head"><span>${r.biomeLabel || ''} ${r.name}</span><span>危険度 ${stars}</span></div>
         <div class="route-sub">${r.subtitle}</div>
         <div class="route-tags">
+          <span style="color:#fde68a;">${r.offroadHint || '分岐路あり'}</span>
           <span>天候: ${r.weatherLabel}</span>
           <span>敵: ${r.enemyHint}</span>
           <span>物資: ${r.lootHint}</span>
@@ -975,6 +1004,12 @@ export class GameUiOverlay {
       } else if (v.surface === 'dirt') {
         this.surfaceBadgeEl.textContent = '🏜 ダート';
         this.surfaceBadgeEl.className = 'badge slope-up';
+      } else if (v.surface === 'sand') {
+        this.surfaceBadgeEl.textContent = '🏜 砂地 (オフロード)';
+        this.surfaceBadgeEl.className = 'badge slope-up';
+      } else if (v.surface === 'grass') {
+        this.surfaceBadgeEl.textContent = '🌾 草原 (オフロード)';
+        this.surfaceBadgeEl.className = 'badge';
       } else if (v.surface === 'puddle') {
         this.surfaceBadgeEl.textContent = '💧 水たまり';
         this.surfaceBadgeEl.className = 'badge slope-dn';
@@ -989,10 +1024,27 @@ export class GameUiOverlay {
     this.shiftUpBtnEl.classList.toggle('shift-ready', clutchReady);
     this.shiftDownBtnEl.classList.toggle('shift-ready', clutchReady);
 
-    // Bars
+    // Bars (Half-clutch bite, Fuel, Engine Oil, Hull)
     this.biteBarEl.style.width = `${Math.round(v.biteLoad * 100)}%`;
     this.fuelBarEl.style.width = `${Math.max(0, Math.min(100, v.fuel))}%`;
+    if (this.oilBarEl) {
+      const oilVal = Math.max(0, Math.min(100, v.oil ?? 100));
+      this.oilBarEl.style.width = `${oilVal}%`;
+      this.oilBarEl.style.background = oilVal < 20 ? '#ef4444' : 'linear-gradient(90deg, #b45309, #f59e0b)';
+    }
     this.hullBarEl.style.width = `${Math.max(0, Math.min(100, (v.hull / v.maxHull) * 100))}%`;
+
+    // Active Junker Mechanical Fault Warning Pills
+    if (this.faultsEl) {
+      const faults = params.faults || [];
+      const key = faults.map((f) => `${f.id}:${f.dir}`).join(',');
+      if (this._lastFaultKey !== key) {
+        this._lastFaultKey = key;
+        this.faultsEl.innerHTML = faults
+          .map((f) => `<span class="fault-pill">${formatFaultLabel(f)}</span>`)
+          .join('');
+      }
+    }
 
     // Rev-Match Banner (ブリッピング / 回転合わせ)
     if (v.revMatchTimer > 0 && v.revMatchQuality !== 'none') {
@@ -1024,21 +1076,25 @@ export class GameUiOverlay {
     this.handbrakeBtnEl.textContent = v.handbrake ? `サイドB ON${keyHb}` : `サイドB OFF${keyHb}`;
     this.handbrakeBtnEl.classList.toggle('hb-on', v.handbrake);
 
-    // Contextual action prompt (prioritizes real-time roadside interactions; NEVER dismount during Driving School!)
+    // Contextual action prompt (prioritizes carry-mode load/pickup & roadside interactions)
     const dismountBtn = document.getElementById('btn-dismount');
     const isDrive = phase === 'driving';
     const stopped = Math.abs(v.speed) < 0.7;
-    if (params.roadsidePrompt) {
+    if (params.carryPrompt) {
+      this.actionPromptEl.textContent = params.carryPrompt;
+      this.actionPromptEl.classList.remove('hidden');
+      dismountBtn?.classList.add('hidden');
+    } else if (params.roadsidePrompt) {
       this.actionPromptEl.textContent = params.roadsidePrompt;
       this.actionPromptEl.classList.remove('hidden');
       dismountBtn?.classList.toggle('hidden', !(isDrive && (canDismount || (scavengeAvailable && stopped))));
     } else if (isDrive && canDismount) {
       this.actionPromptEl.textContent = scavengeAvailable
         ? isPad
-          ? '🚪 物資・敵反応あり！ [A] で降車・探索'
+          ? '🚪 物資・建物あり！ [A] で降車・探索'
           : isTouch
             ? '🚪 タップして降車・探索！'
-            : '🚪 物資・敵反応あり！ [F] またはクリックで降車'
+            : '🚪 物資・建物あり！ [F] またはクリックで降車'
         : isPad
           ? '🚪 サイドB済：[A] で軽トラから降りる'
           : isTouch
@@ -1067,13 +1123,26 @@ export class GameUiOverlay {
       dismountBtn?.classList.add('hidden');
     }
 
-    // FPS HUD + Single Equipped Weapon Badge + Dynamic Crosshair Bloom + Auto/Manual Reload Status
+    // FPS HUD + Two-Hand Carry Mode Banner + Single Equipped Weapon Badge + Reload Status
     this.hpBarEl.style.width = `${Math.max(0, Math.min(100, (combat.hp / combat.maxHp) * 100))}%`;
+    const carryBanner = document.getElementById('fps-carry-banner');
+    const carryText = document.getElementById('fps-carry-text');
+    const carrying = params.carryingItem || null;
+    if (carryBanner && carryText) {
+      if (carrying) {
+        const tpl = ITEM_CATALOG[carrying.kind];
+        carryText.textContent = `👐 両手で運搬中: ${tpl?.icon || '📦'} ${tpl?.name || carrying.kind}（射撃不可・軽トラ荷台へ運んで ${isPad ? '[A]' : '[E]'} 積載）`;
+        carryBanner.classList.remove('hidden');
+      } else {
+        carryBanner.classList.add('hidden');
+      }
+    }
+
     const wId = combat.weaponId || 'revolver';
     const wIcons = { revolver: '🔫', shotgun: '💥', rifle: '🎯' };
     const wNames = { revolver: 'リボルバー (.357)', shotgun: '二連散弾銃 (12G)', rifle: 'ボルト猟銃 (.308)' };
     const badgeEl = document.getElementById('fps-weapon-badge');
-    if (badgeEl) badgeEl.textContent = `${wIcons[wId] || '🔫'} ${wNames[wId] || wId}`;
+    if (badgeEl) badgeEl.textContent = carrying ? '👐 荷運びモード（銃収納中）' : `${wIcons[wId] || '🔫'} ${wNames[wId] || wId}`;
     this.ammoEl.textContent = combat.reloading > 0 ? 'リロード中...' : `${wIcons[wId] || '🔫'} ${combat.ammo} / ${combat.reserveAmmo}`;
     this.enemyCountEl.textContent = `敵: ${enemiesRemaining} / 物資: ${cratesRemaining}`;
     this.hitmarkerEl.style.opacity = combat.hitMarker > 0 ? '1' : '0';
@@ -1081,6 +1150,7 @@ export class GameUiOverlay {
 
     const chEl = document.getElementById('fps-crosshair');
     if (chEl) {
+      chEl.style.opacity = carrying ? '0.2' : '1';
       const baseSpread = wId === 'shotgun' ? (params.adsActive ? 10 : 18) : params.adsActive ? 2 : 7;
       const spreadPx = Math.round(baseSpread + (combat.bloom || 0) * 150);
       chEl.style.setProperty('--spread', `${spreadPx}px`);
@@ -1112,12 +1182,26 @@ export class GameUiOverlay {
     }
   }
 
-  renderInventory(inv, vehicle, combat) {
+  rotateSelectedItem(inv, vehicle, combat, faults = []) {
+    if (!this.selectedItemId) return;
+    const sel = inv.items.find((i) => i.id === this.selectedItemId);
+    if (!sel) return;
+    this.previewRotation = (this.previewRotation + 1) % 4;
+    if (sel.x !== null && sel.y !== null) {
+      inv.moveItem(sel.id, sel.x, sel.y, this.previewRotation);
+      this.cb.onInventoryChanged?.();
+    }
+    this.renderInventory(inv, vehicle, combat, faults);
+  }
+
+  renderInventory(inv, vehicle, combat, faults = []) {
     const { cols, rows } = inv.dims;
     const gridEl = document.getElementById('cargo-grid');
     const trayEl = document.getElementById('cargo-tray');
     const infoEl = document.getElementById('cargo-selected-info');
     const upgEl = document.getElementById('upgrade-list');
+    const faultSec = document.getElementById('fault-repair-section');
+    const faultEl = document.getElementById('fault-repair-list');
     const eqNames = { revolver: '🔫 リボルバー(.357)', shotgun: '💥 二連散弾銃(12G)', rifle: '🎯 ボルト猟銃(.308)' };
     document.getElementById('cargo-size-label').textContent = `荷台サイズ: ${cols}×${rows} ｜ 現在装備(胸ホルスター): ${eqNames[combat.weaponId] || '🔫 リボルバー'}`;
 
@@ -1159,7 +1243,7 @@ export class GameUiOverlay {
             this.selectedItemId = owner.id;
             this.previewRotation = owner.rotation;
           }
-          this.renderInventory(inv, vehicle, combat);
+          this.renderInventory(inv, vehicle, combat, faults);
         });
         gridEl.appendChild(cell);
       }
@@ -1179,7 +1263,7 @@ export class GameUiOverlay {
         btn.addEventListener('click', () => {
           this.selectedItemId = it.id;
           this.previewRotation = it.rotation;
-          this.renderInventory(inv, vehicle, combat);
+          this.renderInventory(inv, vehicle, combat, faults);
         });
         trayEl.appendChild(btn);
       }
@@ -1192,7 +1276,7 @@ export class GameUiOverlay {
         <div style="font-weight:800; font-size:14px; color:#fde68a;">${tpl.icon} ${tpl.name}</div>
         <div style="font-size:12px; color:#cbd5e1; margin:4px 0 8px;">${tpl.desc}</div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button id="btn-inv-rotate" class="mini-btn">回転 (R)</button>
+          <button id="btn-inv-rotate" class="mini-btn">回転 (R / X)</button>
           ${tpl.isWeapon ? '<button id="btn-inv-equip" class="mini-btn accent">🔄 この武器と装備を入れ替える</button>' : ''}
           ${tpl.usable ? '<button id="btn-inv-use" class="mini-btn accent">使用する</button>' : ''}
           <button id="btn-inv-drop" class="mini-btn danger">捨てる</button>
@@ -1202,30 +1286,55 @@ export class GameUiOverlay {
         this.cb.onSwapWeaponFromCargo?.(sel.id);
         this.selectedItemId = null;
         this.cb.onInventoryChanged?.();
-        this.renderInventory(inv, vehicle, combat);
+        this.renderInventory(inv, vehicle, combat, faults);
       });
       document.getElementById('btn-inv-rotate')?.addEventListener('click', () => {
-        this.previewRotation = (this.previewRotation + 1) % 4;
-        if (sel.x !== null && sel.y !== null) {
-          inv.moveItem(sel.id, sel.x, sel.y, this.previewRotation);
-          this.cb.onInventoryChanged?.();
-        }
-        this.renderInventory(inv, vehicle, combat);
+        this.rotateSelectedItem(inv, vehicle, combat, faults);
       });
       document.getElementById('btn-inv-use')?.addEventListener('click', () => {
         this.cb.onUseItem(sel.id);
         this.selectedItemId = null;
         this.cb.onInventoryChanged?.();
-        this.renderInventory(inv, vehicle, combat);
+        this.renderInventory(inv, vehicle, combat, faults);
       });
       document.getElementById('btn-inv-drop')?.addEventListener('click', () => {
         inv.removeItem(sel.id);
         this.selectedItemId = null;
         this.cb.onInventoryChanged?.();
-        this.renderInventory(inv, vehicle, combat);
+        this.renderInventory(inv, vehicle, combat, faults);
       });
     } else {
-      infoEl.innerHTML = `<div style="font-size:12px; color:#cbd5e1; line-height:1.5;">荷物をクリック選択 → 荷台マスへ配置・整理できます（3D荷台にリアルタイム反映）。<br>燃料: ${Math.round(vehicle.fuel)}% / 車体耐久: ${Math.round(vehicle.hull)}/${vehicle.maxHull} / 体力: ${Math.round(combat.hp)}/${combat.maxHp}</div>`;
+      infoEl.innerHTML = `<div style="font-size:12px; color:#cbd5e1; line-height:1.5;">荷物選択 → マス配置・整理（3D荷台に反映）。<br>燃料: ${Math.round(vehicle.fuel)}% / オイル: ${Math.round(vehicle.oil ?? 100)}% / 耐久: ${Math.round(vehicle.hull)}/${vehicle.maxHull} / 体力: ${Math.round(combat.hp)}/${combat.maxHp}</div>`;
+    }
+
+    // Active Junker Mechanical Faults Repair List!
+    if (faultSec && faultEl) {
+      if (!faults.length) {
+        faultSec.classList.add('hidden');
+      } else {
+        faultSec.classList.remove('hidden');
+        faultEl.innerHTML = '';
+        for (const f of faults) {
+          const def = FAULT_CATALOG[f.id];
+          if (!def) continue;
+          const chk = inv.canRepairFault(def);
+          const row = document.createElement('div');
+          row.className = 'upgrade-row';
+          row.innerHTML = `
+            <div>
+              <div class="upg-name" style="color:#fca5a5;">${formatFaultLabel(f)}</div>
+              <div class="upg-desc">${def.desc}</div>
+            </div>
+            <button class="mini-btn ${chk.ok ? 'accent' : ''}" ${chk.ok ? '' : 'disabled'}>
+              修理 (${chk.costText})
+            </button>
+          `;
+          row.querySelector('button')?.addEventListener('click', () => {
+            this.cb.onRepairFault?.(f.id);
+          });
+          faultEl.appendChild(row);
+        }
+      }
     }
 
     const upgradeDefs = [
@@ -1251,7 +1360,7 @@ export class GameUiOverlay {
       row.querySelector('button')?.addEventListener('click', () => {
         this.cb.onUpgradeTruck(u.key);
         this.cb.onInventoryChanged?.();
-        this.renderInventory(inv, vehicle, combat);
+        this.renderInventory(inv, vehicle, combat, faults);
       });
       upgEl.appendChild(row);
     }

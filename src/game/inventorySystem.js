@@ -9,6 +9,16 @@ export const ITEM_CATALOG = {
     cells: [[0, 0], [1, 0], [0, 1], [1, 1]],
     usable: true,
   },
+  engine_oil: {
+    kind: 'engine_oil',
+    name: 'エンジンオイル缶',
+    shortName: 'オイル缶',
+    desc: 'エンジンオイルを +55% 補充（枯渇すると焼き付き・出力低下！）',
+    color: '#b45309',
+    icon: '🛢',
+    cells: [[0, 0], [0, 1]],
+    usable: true,
+  },
   ammo: {
     kind: 'ammo',
     name: '弾薬ボックス',
@@ -281,5 +291,26 @@ export class CargoInventory {
     if (!this.consumeKind('scrap', 1) || !this.consumeKind('engine_part', 1)) return false;
     this.upgrades.rack++;
     return true;
+  }
+
+  canRepairFault(faultDef) {
+    if (!faultDef) return { ok: false, costText: '' };
+    const p1 = faultDef.repairItem;
+    const p2 = faultDef.repairAlt;
+    const n1 = ITEM_CATALOG[p1]?.shortName || p1;
+    const n2 = p2 ? ITEM_CATALOG[p2]?.shortName || p2 : '';
+    const has1 = this.countAll(p1) >= 1;
+    const has2 = Boolean(p2 && this.countAll(p2) >= 1);
+    return {
+      ok: has1 || has2,
+      costText: p2 ? `${n1} または ${n2} ×1` : `${n1} ×1`,
+      useKind: has1 ? p1 : has2 ? p2 : null,
+    };
+  }
+
+  consumeFaultRepair(faultDef) {
+    const check = this.canRepairFault(faultDef);
+    if (!check.ok || !check.useKind) return false;
+    return this.consumeKind(check.useKind, 1);
   }
 }

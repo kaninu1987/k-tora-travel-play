@@ -1435,6 +1435,100 @@
       text-shadow: 2px 2px 0 #05080d;
       letter-spacing: 0.04em;
     }
+
+    /* v6.0 Gamepad Full-UI Focus Cursor */
+    .gp-focus {
+      outline: 3px solid #facc15 !important;
+      outline-offset: 2px !important;
+      box-shadow: 0 0 0 5px #070a0f, 0 0 14px rgba(250, 204, 21, 0.72) !important;
+      position: relative;
+      z-index: 6;
+    }
+    .gp-nav-hint {
+      margin-top: 8px;
+      padding: 5px 10px;
+      background: rgba(10, 15, 22, 0.92);
+      border: 1px solid rgba(250, 204, 21, 0.45);
+      font-size: 11px;
+      color: #fde68a;
+      text-align: center;
+    }
+
+    /* v6.0 Fog-of-War Mini-Map + Persistent Compass Box */
+    #minimap-box {
+      position: fixed;
+      top: 52px;
+      right: 12px;
+      z-index: 16;
+      background: rgba(10, 15, 22, 0.92);
+      border: 2px solid rgba(245, 158, 11, 0.72);
+      padding: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      align-items: center;
+      cursor: pointer;
+      pointer-events: auto;
+      box-shadow: 0 0 0 2px #070a0f, 4px 4px 0 rgba(5, 8, 12, 0.92);
+    }
+    #minimap-canvas {
+      display: block;
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      image-rendering: pixelated;
+    }
+    #compass-line {
+      font-size: 11px;
+      font-weight: 800;
+      color: #fde68a;
+      text-shadow: 1px 1px 0 #070a0f;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    #dash-oil-fill {
+      background: linear-gradient(90deg, #b45309, #f59e0b);
+    }
+    #dash-faults {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 3px;
+    }
+    .fault-pill {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1px 5px;
+      background: rgba(153, 27, 27, 0.92);
+      border: 1px solid #f87171;
+      color: #fecaca;
+    }
+    #fps-carry-banner {
+      position: fixed;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 22;
+      background: rgba(15, 23, 34, 0.96);
+      border: 2px solid #f59e0b;
+      padding: 7px 14px;
+      color: #fde68a;
+      font-size: 12.5px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      pointer-events: auto;
+      box-shadow: 0 0 0 2px #070a0f, 4px 4px 0 rgba(5, 8, 12, 0.92);
+    }
+    #fullmap-canvas {
+      display: block;
+      margin: 8px auto 0;
+      max-width: 100%;
+      height: auto;
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      image-rendering: pixelated;
+    }
   </style>
 </head>
 <body>
@@ -1493,6 +1587,7 @@
         <button id="btn-vr-toggle" class="hud-btn" style="border-color:#38bdf8; color:#bae6fd;">🥽 VR</button>
         <button id="btn-radio" class="hud-btn">📻 TAPE A [R]</button>
         <button id="btn-open-inv" class="hud-btn">📦 荷台 [I]</button>
+        <button id="btn-map-open" class="hud-btn" style="border-color:#38bdf8; color:#bae6fd;" title="探索マップ（霧の地図）[Tab]">🗺 地図 [Tab]</button>
         <button id="btn-tips-open" class="hud-btn" style="border-color:#f59e0b; color:#fde68a;" title="一度見たTipsを振り返る [H]">📖 Tips [H]<span id="tips-unread-dot" class="tips-badge-dot hidden">NEW</span></button>
         <button id="btn-ctrl-open" class="hud-btn" style="border-color:#a78bfa; color:#ddd6fe;" title="VR・クラッチ・変速カスタマイズ">⚙ 設定</button>
         <button id="btn-dismount" class="hud-btn hidden">🚪 降車 [F]</button>
@@ -1506,13 +1601,15 @@
     <div id="revmatch-banner" class="hidden"></div>
     <div id="tips-toast" class="hidden"></div>
 
-    <!-- Navigation Compass -->
-    <div id="nav-guide" class="hidden">
-      <div id="nav-arrow">▲</div>
-      <div>
-        <div id="nav-label">チェックポイント</div>
-        <div id="nav-dist">55m</div>
+    <!-- Fog-of-War Mini-Map + Persistent Destination Compass -->
+    <div id="minimap-box" class="hidden" title="クリックまたは [Tab] / [L3] で全体マップ拡大">
+      <div id="compass-line">
+        <span id="compass-cardinal">N (北)</span>
+        <span id="nav-arrow">▲</span>
+        <span id="nav-dist">500m</span>
       </div>
+      <canvas id="minimap-canvas" width="132" height="132"></canvas>
+      <div id="nav-label" style="font-size:10px; color:#cbd5e1; max-width:132px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">目的地</div>
     </div>
 
     <!-- Haruka Dialogue -->
@@ -1611,8 +1708,10 @@
           <div class="mini-bars">
             <div class="bar-row"><span>半クラ圧</span><div class="bar-track"><div id="dash-bite-fill" class="bar-fill" style="width:0%"></div></div></div>
             <div class="bar-row"><span>燃料</span><div class="bar-track"><div id="dash-fuel-fill" class="bar-fill" style="width:100%"></div></div></div>
+            <div class="bar-row"><span>オイル</span><div class="bar-track"><div id="dash-oil-fill" class="bar-fill" style="width:100%"></div></div></div>
             <div class="bar-row"><span>耐久</span><div class="bar-track"><div id="dash-hull-fill" class="bar-fill" style="width:100%"></div></div></div>
           </div>
+          <div id="dash-faults"></div>
         </div>
       </div>
 
@@ -1661,6 +1760,10 @@
 
     <!-- FPS HUD -->
     <div id="fps-hud" class="hidden">
+      <div id="fps-carry-banner" class="hidden">
+        <span id="fps-carry-text">📦 両手で運搬中（射撃不可）— 軽トラ荷台へ運んで [E] 積載</span>
+        <button id="vbtn-drop-item" class="mini-btn danger" type="button">その場に降ろす [Q / B]</button>
+      </div>
       <div id="fps-crosshair" class="crosshair">
         <span class="ch-tick ch-top"></span>
         <span class="ch-tick ch-bot"></span>
@@ -1708,10 +1811,11 @@
           <div id="route-modal-title" class="modal-title">次のルートを選択</div>
           <div style="display:flex; gap:8px;">
             <button id="btn-route-merchant" class="mini-btn accent">🚚 行商人と取引</button>
-            <button id="btn-route-inv" class="mini-btn">🎒 荷台・改造</button>
+            <button id="btn-route-inv" class="mini-btn">🎒 荷台・修理・改造</button>
           </div>
         </div>
         <div id="route-cards"></div>
+        <div class="gp-nav-hint">🎮 パッド操作: 十字/Lスティック選択 ・ [A]決定 ・ [LB/RB]セクション切替</div>
       </div>
     </div>
 
@@ -1734,23 +1838,28 @@
       <div class="modal-card">
         <div class="modal-head">
           <div>
-            <div class="modal-title">軽トラ荷台・車両改造</div>
+            <div class="modal-title">軽トラ荷台・故障修理・改造</div>
             <div id="cargo-size-label" style="font-size:12px; color:#94a3b8;">荷台サイズ: 4×4</div>
           </div>
           <button id="btn-close-inv" class="mini-btn accent">閉じる [I]</button>
         </div>
         <div class="inv-layout">
-          <div>
+          <div class="cargo-left">
             <div id="cargo-grid"></div>
             <div style="font-size:11px; color:#94a3b8; margin-top:8px;">未収納トレイ</div>
             <div id="cargo-tray"></div>
           </div>
-          <div>
-            <div id="cargo-selected-info" style="margin-bottom:14px; padding:10px; background:rgba(24,32,42,0.85); border-radius:10px;"></div>
-            <div style="font-size:13px; font-weight:800; color:#fde68a; margin-bottom:8px;">🔧 軽トラ改造</div>
+          <div class="cargo-right">
+            <div id="cargo-selected-info" style="margin-bottom:10px; padding:10px; background:rgba(24,32,42,0.85);"></div>
+            <div id="fault-repair-section" style="margin-bottom:10px;">
+              <div style="font-size:12.5px; font-weight:800; color:#fca5a5; margin-bottom:6px;">⚠ オンボロ軽トラの故障箇所（修理・交換）</div>
+              <div id="fault-repair-list"></div>
+            </div>
+            <div style="font-size:12.5px; font-weight:800; color:#fde68a; margin-bottom:6px;">🔧 軽トラ改造</div>
             <div id="upgrade-list"></div>
           </div>
         </div>
+        <div class="gp-nav-hint">🎮 パッド操作: 十字/L移動 ・ [A]選択/決定 ・ [X]回転 ・ [LB/RB]荷台↔修理改造 ・ [B]閉じる</div>
       </div>
     </div>
 
@@ -1776,7 +1885,7 @@
 
     <!-- Wandering Merchant Trade Modal -->
     <div id="merchant-modal" class="modal-backdrop hidden">
-      <div class="modal-card" style="max-width:640px;">
+      <div class="modal-card" style="max-width:660px;">
         <div class="modal-head">
           <div>
             <div class="modal-title">🚚 流浪の行商人・移動整備トラック</div>
@@ -1788,15 +1897,16 @@
           </div>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:10px;">
-          <div>
-            <div style="font-size:12px; font-weight:800; color:#7dd3fc; margin-bottom:8px;">🛒 購入・整備サービス</div>
-            <div id="merchant-buy-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+          <div class="merchant-col">
+            <div style="font-size:12px; font-weight:800; color:#7dd3fc; margin-bottom:8px;">🛒 購入・整備・故障修理</div>
+            <div id="merchant-buy-list" style="display:flex; flex-direction:column; gap:6px; max-height:300px; overflow-y:auto;"></div>
           </div>
-          <div>
+          <div class="merchant-col">
             <div style="font-size:12px; font-weight:800; color:#fde68a; margin-bottom:8px;">💰 荷台の回収物を売却</div>
-            <div id="merchant-sell-list" style="display:flex; flex-direction:column; gap:6px; max-height:290px; overflow-y:auto;"></div>
+            <div id="merchant-sell-list" style="display:flex; flex-direction:column; gap:6px; max-height:300px; overflow-y:auto;"></div>
           </div>
         </div>
+        <div class="gp-nav-hint">🎮 パッド操作: 十字/L移動 ・ [A]購入/売却 ・ [LB/RB]買う↔売る ・ [B]取引終了</div>
       </div>
     </div>
 
@@ -1814,7 +1924,7 @@
       </div>
     </div>
 
-    <!-- Compact Control & VR Style Settings Modal (シンプル3項目カスタム) -->
+    <!-- Compact Control & VR Style Settings Modal -->
     <div id="ctrl-modal" class="modal-backdrop hidden">
       <div class="modal-card" style="max-width:540px;">
         <div class="modal-head">
@@ -1825,28 +1935,28 @@
           <button id="btn-close-ctrl" class="mini-btn accent">閉じる</button>
         </div>
         <div style="display:flex; flex-direction:column; gap:14px; margin-top:14px;">
-          <div>
+          <div class="ctrl-group">
             <div style="font-size:12.5px; font-weight:800; color:#fde68a; margin-bottom:6px;">① クラッチ操作（全デバイス・VR共通）</div>
             <div class="mode-switch-row">
               <button class="mode-btn active" data-ctrl-clutch="real_mt">⚙ 手動クラッチ（リアルMT）</button>
               <button class="mode-btn" data-ctrl-clutch="assist_seq">⚡ 自動クラッチ（オート）</button>
             </div>
           </div>
-          <div>
+          <div class="ctrl-group">
             <div style="font-size:12.5px; font-weight:800; color:#7dd3fc; margin-bottom:6px;">② VR シフトチェンジ方法</div>
             <div class="mode-switch-row">
               <button class="mode-btn active" data-vr-shift="hybrid">🕹️ 物理レバー＋A/B併用</button>
               <button class="mode-btn" data-vr-shift="buttons">🔘 A/Bワンボタン専用</button>
             </div>
           </div>
-          <div>
+          <div class="ctrl-group">
             <div style="font-size:12.5px; font-weight:800; color:#a7f3d0; margin-bottom:6px;">③ VR ハンドル操舵方法</div>
             <div class="mode-switch-row">
               <button class="mode-btn active" data-vr-steer="hybrid">🛞 物理ハンドル＋スティック</button>
               <button class="mode-btn" data-vr-steer="stick">🎮 スティック操舵のみ</button>
             </div>
           </div>
-          <div>
+          <div class="ctrl-group">
             <div style="font-size:12.5px; font-weight:800; color:#f9a8d4; margin-bottom:6px;">④ VR リロード方式（銃把持手の B / Y ボタン）</div>
             <div class="mode-switch-row">
               <button class="mode-btn active" data-vr-reload="auto">🔘 ワンボタン自動リロード</button>
@@ -1858,6 +1968,28 @@
             ・胸ホルスターをグリップ長押しで<b>抜銃</b>（離すと自動収納）／両手添え・前部グリップで反動軽減<br>
             ・右ドアレバーをグリップ長押し（0.35秒）で<b>降車</b> ／ 中央ラジオ直接タッチで<b>チャンネル切替</b>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Fog-of-War Exploration Map Modal -->
+    <div id="map-modal" class="modal-backdrop hidden">
+      <div class="modal-card" style="max-width:600px;">
+        <div class="modal-head">
+          <div>
+            <div class="modal-title">🗺 探索マップ（踏破記録・霧の地図）</div>
+            <div id="map-biome-label" style="font-size:12px; color:#7dd3fc;">通った道だけがマッピングされます（未探索は霧の中）</div>
+          </div>
+          <button id="btn-close-map" class="mini-btn accent">閉じる [Tab / B]</button>
+        </div>
+        <canvas id="fullmap-canvas" width="520" height="400"></canvas>
+        <div style="font-size:11px; color:#cbd5e1; margin-top:8px; display:flex; gap:12px; flex-wrap:wrap; justify-content:center;">
+          <span>△ 白: 現在地</span>
+          <span style="color:#22c55e;">■ 緑: 軽トラ</span>
+          <span style="color:#38bdf8;">■ 青: 発見した建物</span>
+          <span style="color:#f59e0b;">━ 橙: 分かれ道</span>
+          <span style="color:#ef4444;">✕ 赤: 行き止まり</span>
+          <span style="color:#facc15;">★ 黄: 目的地の方角</span>
         </div>
       </div>
     </div>
