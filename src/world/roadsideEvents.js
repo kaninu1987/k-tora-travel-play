@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildCarryableItemMesh } from './cargoBed3D.js';
 
 /**
  * Real-time 3D Roadside Events (リアルタイム道中イベント＆車外アクション)
@@ -61,17 +62,25 @@ function buildRoadsideBeacon(color = '#f59e0b', height = 3.2) {
   return { group: g, lamp, light };
 }
 
-function addCrate(stage, templates, x, y, z, loot) {
-  const cr = templates.propTemplates.LootCrate.clone(true);
-  cr.position.set(x, y + 0.4, z);
-  stage.group.add(cr);
-  stage.crates.push({
-    id: `rt_cr_${Date.now()}_${++eventSeq}`,
-    mesh: cr,
-    collected: false,
-    loot,
-    x,
-    z,
+function addCrate(stage, _templates, x, y, z, loot) {
+  if (!stage.worldItems) stage.worldItems = [];
+  const list = Array.isArray(loot) ? loot : [loot];
+  list.forEach((kind, i) => {
+    const ix = x + (i - (list.length - 1) * 0.5) * 0.85;
+    const iz = z + (i % 2) * 0.45;
+    const m = buildCarryableItemMesh(kind, true);
+    m.position.set(ix, y + 0.05, iz);
+    stage.group.add(m);
+    stage.worldItems.push({
+      id: `rt_wi_${Date.now()}_${++eventSeq}_${i}`,
+      kind,
+      mesh: m,
+      x: ix,
+      y: y + 0.05,
+      z: iz,
+      collected: false,
+      carried: false,
+    });
   });
 }
 
@@ -93,6 +102,7 @@ function addEnemy(stage, templates, kind, x, y, z, day, hpMult = 1.0) {
     attackCooldown: 0.75 + Math.random() * 0.5,
     hitFlash: 0,
     baseY: y,
+    isRoamingRoadBeast: kind === 'boar',
   };
   stage.enemies.push(enemy);
   return enemy;
@@ -106,7 +116,8 @@ export function spawnRealtimeRoadsideEvent(stage, templates, kind, spawnZ, day, 
   if (!stage) return null;
   eventSeq++;
   const id = `rtev_${day}_${eventSeq}`;
-  const cx = stage.getRoadCorridor(spawnZ).centerX;
+  const corr = stage.getRoadCorridor(spawnZ);
+  const cx = corr.mainRoadX ?? corr.centerX;
   const side = eventSeq % 2 === 0 ? 1 : -1;
   const shoulderX = cx + side * 6.4;
   const roadY = stage.getElevation(cx, spawnZ).y;

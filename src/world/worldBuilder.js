@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildMultiRoomBuilding } from './buildingGenerator.js';
+import { buildCarryableItemMesh } from './cargoBed3D.js';
 import {
+  buildDesertScenery,
   buildPowerLineNetwork,
   buildRealisticCedarForest,
   buildRoadsideGrassAndFerns,
+  buildRuinedCityBlocks,
   buildSculptedValleyTerrain,
   sampleValleyTerrainY,
 } from './foliageAndTerrain.js';
@@ -1143,80 +1147,286 @@ export function buildTutorialStage(templates) {
 }
 
 /**
- * Overhauled 5-Day Post-Apocalyptic Road Trip Stage with real rolling mountain hills,
- * curves, abandoned konbini scavenge stop, fallen rocks, and Torii Goal Gate!
+ * Helper to build a continuous dirt/gravel side-branch road ribbon along a 2D polyline.
+ */
+function buildBranchRoadRibbon(points, halfWidth, getYAt, mat) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  let accumLen = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    // Right-hand perpendicular vector
+    const nx = -tz / tLen;
+    const nz = tx / tLen;
+    if (i > 0) accumLen += Math.hypot(p.x - prev.x, p.z - prev.z);
+
+    const lx = p.x - nx * halfWidth;
+    const lz = p.z - nz * halfWidth;
+    const rx = p.x + nx * halfWidth;
+    const rz = p.z + nz * halfWidth;
+    const ly = getYAt(lx, lz) + 0.055;
+    const ry = getYAt(rx, rz) + 0.055;
+
+    positions.push(lx, ly, lz, rx, ry, rz);
+    uvs.push(0, accumLen * 0.14, 1, accumLen * 0.14);
+
+    if (i < points.length - 1) {
+      const b = i * 2;
+      indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * Overhauled v6.0 Post-Apocalyptic Road Trip Stage:
+ *  - ZERO guardrails (open shoulders, branching forks, off-road freedom!)
+ *  - 4 distinct Biomes: mountain_pass, plains, desert, ruined_city
+ *  - Longer, sweeping winding roads + 3 branching side-roads (buildings, depots, dead-end ambushes!)
+ *  - Enterable Multi-Room Ruined Buildings (scaling 2 -> 4 -> 6 rooms by Day) with carryable 3D loot items
+ *  - Roaming wild boars on roads & off-road terrain (damages hull if rammed!)
  */
 export function buildRoadStage(templates, route, day, escalation = null) {
   const group = new THREE.Group();
   const stageLength = route.distance;
-  const seed = day * 1.7 + (route.weather === 'toxic_fog' ? 2.1 : 0.7);
+  const biome = route.biome || 'mountain_pass';
+  const openOffroad = biome === 'plains' || biome === 'desert';
+  const seed = day * 2.13 + (biome === 'desert' ? 4.3 : biome === 'plains' ? 1.9 : biome === 'ruined_city' ? 6.1 : 0.7);
   const slopeMult = escalation?.slopeAmpMult ?? 1.0;
   const rockMult = escalation?.rockCountMult ?? 1.0;
   const puddleMult = escalation?.puddleCountMult ?? 1.0;
   const enemyHpMult = escalation?.enemyHpMult ?? 1.0;
 
+  // Sweeping, winding road curves (gentler in ruined city, dramatic in mountain pass & plains!)
+  const curveAmp1 = biome === 'ruined_city' ? 11.0 : biome === 'mountain_pass' ? 24.0 : 28.0;
+  const curveAmp2 = biome === 'ruined_city' ? 5.5 : 15.0;
   const getCenterX = (z) => {
     if (z > -25) return 0;
     const d = -z;
-    const fade = Math.min(1, d / 40) * Math.min(1, Math.max(0, (stageLength - d) / 45));
-    return (Math.sin(d * 0.014 + seed) * 9.5 + Math.sin(d * 0.0065) * 5.0) * fade;
+    const fade = Math.min(1, d / 55) * Math.min(1, Math.max(0, (stageLength - d) / 65));
+    return (Math.sin(d * 0.0092 + seed) * curveAmp1 + Math.sin(d * 0.0044 - seed * 0.5) * curveAmp2) * fade;
   };
 
-  const getElevation = (_x, z) => {
+  const getRoadY = (z) => {
     const d = Math.max(0, -z);
-    if (d < 25 || d > stageLength - 20) return { y: 0, slopeForward: 0 };
-    const env = Math.min(1, (d - 25) / 35) * Math.min(1, (stageLength - 20 - d) / 35);
-    const freq = 0.019;
-    const amp = (route.weather === 'toxic_fog' ? 3.8 : 2.6) * slopeMult;
-    const y = (1 - Math.cos((d - 25) * freq)) * amp * env;
-    const dyd = Math.sin((d - 25) * freq) * freq * amp * env;
-    return { y, slopeForward: Math.atan(dyd) };
+    if (d < 25 || d > stageLength - 25) return 0;
+    const env = Math.min(1, (d - 25) / 40) * Math.min(1, (stageLength - 25 - d) / 40);
+    const freq = biome === 'mountain_pass' ? 0.015 : 0.0105;
+    const baseAmp =
+      biome === 'mountain_pass'
+        ? (route.weather === 'toxic_fog' ? 4.4 : 3.4)
+        : biome === 'desert'
+          ? 2.1
+          : biome === 'plains'
+            ? 1.5
+            : 0.75;
+    return (1 - Math.cos((d - 25) * freq)) * baseAmp * slopeMult * env;
   };
 
-  const getRoadCorridor = (z) => ({
-    centerX: getCenterX(z),
-    halfWidth: 5.75,
-  });
+  // --- Plan 3 Branching Fork Side-Roads & Multi-Room Building Flat Zones FIRST ---
+  const branches = [];
+  const flatZones = [];
+  const branchConfigs = [
+    {
+      id: 'branch_early',
+      frac: 0.27,
+      side: day % 2 === 0 ? -1 : 1,
+      lenX: 46,
+      lenZ: -38,
+      kind: 'building',
+      label: day >= 3 ? '旧ロードサイド診療所' : '旧ロードサイド商店',
+      size: day >= 4 ? 'medium' : 'small',
+      loot: ['engine_oil', 'fuel', 'repair', 'ammo'],
+    },
+    {
+      id: 'branch_mid',
+      frac: 0.55,
+      side: day % 2 === 0 ? 1 : -1,
+      lenX: 52,
+      lenZ: -44,
+      kind: 'building',
+      label: day >= 5 ? '旧スーパーマーケット廃墟' : day >= 3 ? '旧整備工場＆事務所' : '廃墟ドライブイン',
+      size: day >= 5 ? 'large' : day >= 3 ? 'medium' : 'small',
+      loot: day >= 3 ? ['engine_oil', 'fuel', 'engine_part', 'scrap', 'rifle_mod'] : ['engine_oil', 'fuel', 'engine_part', 'medkit'],
+    },
+    {
+      id: 'branch_late',
+      frac: 0.77,
+      side: day % 2 === 0 ? -1 : 1,
+      lenX: 48,
+      lenZ: -32,
+      kind: Math.random() < 0.55 ? 'deadend' : 'building',
+      label: '奥地の廃倉庫',
+      size: day >= 4 ? 'large' : 'medium',
+      loot: ['engine_oil', 'fuel', 'engine_part', 'repair', 'medkit'],
+    },
+  ];
 
-  // Continuous 3D sculpted mountain valley terrain (organic embankments & forested valley walls!)
+  for (const cfg of branchConfigs) {
+    const startZ = -Math.round(stageLength * cfg.frac);
+    const startX = getCenterX(startZ);
+    const baseY = getRoadY(startZ);
+    const pts = [];
+    const segs = 10;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const curveBulge = Math.sin(t * Math.PI) * 9.0 * cfg.side;
+      const px = startX + cfg.side * (cfg.lenX * t) + curveBulge * 0.35;
+      const pz = startZ + cfg.lenZ * t;
+      pts.push({ x: px, z: pz });
+      flatZones.push({ x: px, z: pz, y: baseY, radius: i === segs ? 18 : 8.5 });
+    }
+    branches.push({
+      ...cfg,
+      startX,
+      startZ,
+      baseY,
+      points: pts,
+    });
+  }
+
+  // Also add a main-roadside scavenge building clearing at ~42% distance
+  const mainBldgZ = -Math.round(stageLength * 0.42);
+  const mainBldgSide = day % 2 === 0 ? 1 : -1;
+  const mainBldgX = getCenterX(mainBldgZ) + mainBldgSide * 15.5;
+  const mainBldgY = getRoadY(mainBldgZ);
+  flatZones.push({ x: mainBldgX, z: mainBldgZ, y: mainBldgY, radius: 17 });
+
+  // Exact 3D ground height & 2D slope sampler for BOTH road & off-road terrain!
+  const getGroundY = (x, z) => {
+    const roadY = getRoadY(z);
+    const cx = getCenterX(z);
+    if (Math.abs(x - cx) <= 6.5) return roadY;
+    const terrainY = sampleValleyTerrainY(x, z, 6.8, getCenterX, getRoadY, stageLength, flatZones, biome);
+    return terrainY;
+  };
+
+  const getElevation = (x, z) => {
+    const y = getGroundY(x, z);
+    const eps = 1.2;
+    const yAhead = getGroundY(x, z - eps);
+    const yBehind = getGroundY(x, z + eps);
+    const slopeForward = Math.atan((yAhead - yBehind) / (2 * eps));
+    return { y, slopeForward };
+  };
+
+  // Helper: distance to nearest branch road polyline
+  const distToBranch = (x, z) => {
+    let best = Infinity;
+    for (const br of branches) {
+      for (let i = 0; i < br.points.length - 1; i++) {
+        const a = br.points[i];
+        const b = br.points[i + 1];
+        const vx = b.x - a.x;
+        const vz = b.z - a.z;
+        const lenSq = vx * vx + vz * vz || 1;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * vx + (z - a.z) * vz) / lenSq));
+        const d = Math.hypot(x - (a.x + vx * t), z - (a.z + vz * t));
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  };
+
+  // Dynamic road corridor (WIDE OPEN in plains/desert; branches & flat clearings open everywhere!)
+  const getRoadCorridor = (z) => {
+    const cx = getCenterX(z);
+    if (openOffroad) {
+      return { centerX: cx, halfWidth: 84 };
+    }
+    // Mountain Pass / Ruined City: widen corridor smoothly whenever near a branch or roadside building!
+    let minX = cx - 10.5;
+    let maxX = cx + 10.5;
+    for (const fz of flatZones) {
+      if (Math.abs(z - fz.z) < fz.radius + 14) {
+        minX = Math.min(minX, fz.x - fz.radius - 4);
+        maxX = Math.max(maxX, fz.x + fz.radius + 4);
+      }
+    }
+    return { centerX: (minX + maxX) * 0.5, halfWidth: (maxX - minX) * 0.5, mainRoadX: cx };
+  };
+
   const pbrSuite = getPbrMaterialSuite();
-  const getYRoad = (z) => getElevation(0, z).y;
-  const scavPreviewZ = -Math.round(stageLength * 0.55);
-  const roadFlatZones = [{ x: getCenterX(scavPreviewZ) + 11, z: scavPreviewZ, radius: 16 }];
-  group.add(buildSculptedValleyTerrain(stageLength, 6.8, getCenterX, getYRoad, templates.groundTex, roadFlatZones));
+  group.add(buildSculptedValleyTerrain(stageLength, 6.8, getCenterX, getRoadY, templates.groundTex, flatZones, biome));
 
-  // Winding undulating highway ribbon (glistens with clearcoat wetness in rain!)
+  // Main winding highway ribbon (NO guardrails anywhere!)
   const road = buildRoadRibbon(
     20,
     -stageLength - 35,
-    3.0,
+    3.5,
     6.4,
     getCenterX,
-    getYRoad,
+    getRoadY,
     templates.asphaltTex,
     route.weather === 'rain'
   );
   group.add(road);
 
-  addPaintedLine(group, 10, -stageLength - 20, 5, -5.5, 0.18, '#e2e8f0', getCenterX, getYRoad);
-  addPaintedLine(group, 10, -stageLength - 20, 5, 5.5, 0.18, '#e2e8f0', getCenterX, getYRoad);
-  addPaintedLine(group, 10, -stageLength - 20, 5, 0, 0.16, '#f59e0b', getCenterX, getYRoad, true);
+  addPaintedLine(group, 10, -stageLength - 20, 6, -5.5, 0.18, '#e2e8f0', getCenterX, getRoadY);
+  addPaintedLine(group, 10, -stageLength - 20, 6, 5.5, 0.18, '#e2e8f0', getCenterX, getRoadY);
+  addPaintedLine(group, 10, -stageLength - 20, 6, 0, 0.16, '#f59e0b', getCenterX, getRoadY, true);
 
-  // Roadside utility poles + sagging catenary power lines + mountain pass torii gates
+  // Build visible Branching Side-Road Ribbons + Fork Signposts!
+  const dirtMat = new THREE.MeshStandardMaterial({
+    map: pbrSuite.dirtMap,
+    normalMap: pbrSuite.dirtNormal,
+    normalScale: new THREE.Vector2(1.4, 1.4),
+    roughnessMap: pbrSuite.dirtRough,
+    roughness: 0.94,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  for (const br of branches) {
+    group.add(buildBranchRoadRibbon(br.points, 4.4, getGroundY, dirtMat));
+    // Place rustic fork warning sign at branch mouth
+    const fSign = createRoadSign('SCURVE');
+    fSign.position.set(br.startX + br.side * 7.6, br.baseY, br.startZ + 4.0);
+    group.add(fSign);
+  }
+
+  // Biome-specific environment scenery (NO guardrails!)
+  if (biome === 'desert') {
+    group.add(buildDesertScenery(stageLength, 6.8, getCenterX, getRoadY, flatZones));
+  } else if (biome === 'ruined_city') {
+    group.add(buildRuinedCityBlocks(stageLength, 6.8, getCenterX, getRoadY, flatZones));
+  } else if (biome === 'plains') {
+    group.add(buildRealisticCedarForest(stageLength, 24.0, getCenterX, getRoadY, 0.42, flatZones));
+    group.add(buildRoadsideGrassAndFerns(stageLength, 6.8, getCenterX, getRoadY, 0.95));
+  } else {
+    group.add(buildRealisticCedarForest(stageLength, 7.6, getCenterX, getRoadY, 1.15, flatZones));
+    group.add(buildRoadsideGrassAndFerns(stageLength, 6.4, getCenterX, getRoadY, 1.0));
+  }
+
+  // Roadside utility poles + sagging power lines (keep clear of branch mouths & flat zones!)
   const poleTpl = templates.propTemplates.UtilityPole;
   const toriiTpl = templates.propTemplates.ToriiGate;
   const roadPoles = [];
-  for (let z = -30; z >= -stageLength + 25; z -= 36) {
+  for (let z = -34; z >= -stageLength + 25; z -= 44) {
     const cx = getCenterX(z);
-    const y = getElevation(cx, z).y;
-    const px = cx + 8.4;
+    const y = getRoadY(z);
+    const px = cx + 8.6;
+    if (flatZones.some((fz) => Math.hypot(px - fz.x, z - fz.z) < fz.radius + 3)) continue;
     const pole = poleTpl.clone(true);
     pole.position.set(px, y, z);
-    pole.rotation.z = 0.055;
+    pole.rotation.z = 0.05;
     group.add(pole);
     roadPoles.push({ x: px, y, z, side: 1 });
 
-    if (route.weather === 'toxic_fog' && Math.abs(z) % 72 < 36) {
+    if (biome === 'mountain_pass' && route.weather === 'toxic_fog' && Math.abs(z) % 88 < 44) {
       const t = toriiTpl.clone(true);
       t.position.set(cx, y, z);
       t.scale.setScalar(1.35);
@@ -1225,30 +1435,20 @@ export function buildRoadStage(templates, route, day, escalation = null) {
   }
   group.add(buildPowerLineNetwork(roadPoles));
 
-  // Continuous highway guardrails, branching cedar forest + distant sprites & roadside ferns/grass
-  group.add(buildGuardrailStrip(-15, -stageLength + 12, 5.0, -6.75, getCenterX, getYRoad));
-  group.add(buildGuardrailStrip(-15, -stageLength + 12, 5.0, 6.75, getCenterX, getYRoad));
-  group.add(buildRealisticCedarForest(stageLength, 6.8, getCenterX, getYRoad, 1.35, roadFlatZones));
-  group.add(buildRoadsideGrassAndFerns(stageLength, 6.4, getCenterX, getYRoad, 1.25));
-
   const signDest = createRoadSign('YOKOHAMA');
-  signDest.position.set(getCenterX(-40) + 7.5, getYRoad(-40), -40);
+  signDest.position.set(getCenterX(-40) + 7.8, getRoadY(-40), -40);
   group.add(signDest);
 
-  const signPass = createRoadSign('HILL');
-  const passZ = -Math.round(stageLength * 0.28);
-  signPass.position.set(getCenterX(passZ) + 7.4, getYRoad(passZ), passZ);
-  group.add(signPass);
-
-  // Sculpted weathered mossy boulders / road hazards
+  // Obstacles (weathered boulders / rubble)
   const obstacles = [];
-  const rockCount = Math.max(3, Math.round((route.weather === 'landslide' ? 14 : 5) * rockMult));
+  const rockCount = Math.max(4, Math.round((route.weather === 'landslide' ? 16 : 6) * rockMult));
   for (let i = 0; i < rockCount; i++) {
-    const rz = -55 - ((stageLength - 110) * (i + 0.5)) / rockCount;
+    const rz = -65 - ((stageLength - 130) * (i + 0.5)) / rockCount;
     const cx = getCenterX(rz);
-    const rx = cx + (i % 2 === 0 ? -2.7 : 2.7);
-    const ry = getElevation(rx, rz).y;
-    const radius = 0.85 + (i % 3) * 0.25;
+    const rx = cx + (i % 2 === 0 ? -2.9 : 2.9);
+    if (flatZones.some((fz) => Math.hypot(rx - fz.x, rz - fz.z) < fz.radius + 2)) continue;
+    const ry = getGroundY(rx, rz);
+    const radius = 0.82 + (i % 3) * 0.24;
     const rock = buildWeatheredBoulder(radius, i + day * 7);
     rock.position.set(rx, ry + radius * 0.56, rz);
     rock.rotation.set(i * 0.7, i * 1.1, 0.25);
@@ -1256,74 +1456,137 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     obstacles.push({ x: rx, z: rz, radius, isCone: false });
   }
 
-  // Mid-stage abandoned Konbini Scavenge Stop (~55% distance)
-  const scavZ = -Math.round(stageLength * 0.55);
-  const scavCx = getCenterX(scavZ);
-  const scavY = getElevation(scavCx, scavZ).y;
-  const konbini = templates.propTemplates.KonbiniRuin.clone(true);
-  konbini.position.set(scavCx + 12.5, scavY, scavZ);
-  konbini.rotation.y = -Math.PI * 0.5;
-  group.add(konbini);
-
-  const scavengeZone = { x: scavCx + 5.0, z: scavZ, radius: 13.0 };
-
-  // Crates & Enemies around Konbini
+  // Stage containers
+  const colliders = [];
+  const enemies = [];
   const crates = [];
-  const crateLootPool = [
-    ['fuel', 'scrap'],
-    ['ammo', 'repair'],
-    ['engine_part', 'medkit'],
-  ];
-  for (let i = 0; i < 3; i++) {
-    const crMesh = templates.propTemplates.LootCrate.clone(true);
-    const crX = scavCx + 8.5 + (i - 1) * 2.8;
-    const crZ = scavZ + (i === 1 ? -4.5 : 3.5);
-    crMesh.position.set(crX, scavY + 0.4, crZ);
-    group.add(crMesh);
-    crates.push({
-      id: `crate_scav_${i}`,
-      mesh: crMesh,
-      collected: false,
-      loot: i === 2 && day >= 2 ? ['rifle_mod', 'engine_part'] : crateLootPool[i],
-      x: crX,
-      z: crZ,
-    });
+  const worldItems = [];
+  const buildings = [];
+
+  const stageRef = { group, colliders, enemies, crates, worldItems, buildings };
+
+  // --- Spawn Enterable Multi-Room Buildings (Main Roadside + Branch Destinations!) ---
+  const mainBldgSize = day >= 5 ? 'large' : day >= 3 ? 'medium' : 'small';
+  const mainBldg = buildMultiRoomBuilding(stageRef, templates, {
+    id: 'bldg_main_road',
+    label: biome === 'ruined_city' ? '廃墟スーパー・1号館' : '街道沿いの廃墟コンビニ',
+    x: mainBldgX,
+    y: mainBldgY,
+    z: mainBldgZ,
+    rotQuarters: mainBldgSide > 0 ? 3 : 1, // Entrance faces toward the main road!
+    size: mainBldgSize,
+    biome,
+    day,
+    enemyHpMult,
+    lootKinds: day >= 3 ? ['engine_oil', 'fuel', 'engine_part', 'repair', 'ammo'] : ['engine_oil', 'fuel', 'scrap'],
+  });
+  buildings.push(mainBldg);
+
+  // Branch end landmarks (Buildings OR Dead-End Ambush Traps!)
+  for (const br of branches) {
+    const endPt = br.points[br.points.length - 1];
+    if (br.kind === 'building') {
+      const b = buildMultiRoomBuilding(stageRef, templates, {
+        id: `bldg_${br.id}`,
+        label: br.label,
+        x: endPt.x + br.side * 5.5,
+        y: br.baseY,
+        z: endPt.z - 4.0,
+        rotQuarters: br.side > 0 ? 3 : 1,
+        size: br.size,
+        biome,
+        day,
+        enemyHpMult,
+        lootKinds: br.loot,
+      });
+      buildings.push(b);
+    } else {
+      // Dead-End Ruin & Ambush Trap! Collapsed rocks + glowing bait oil/fuel + lurking boars/raiders!
+      for (let r = -1; r <= 1; r++) {
+        const blk = buildWeatheredBoulder(1.7, Math.abs(Math.round(endPt.z)) + r * 5);
+        blk.position.set(endPt.x + r * 3.1, br.baseY + 1.1, endPt.z - 5.5);
+        group.add(blk);
+        obstacles.push({ x: endPt.x + r * 3.1, z: endPt.z - 5.5, radius: 1.7, isCone: false });
+      }
+      // Bait carryable items at dead-end
+      for (const [idx, kind] of ['engine_oil', 'fuel'].entries()) {
+        const ix = endPt.x + (idx === 0 ? -1.8 : 1.8);
+        const iz = endPt.z - 1.5;
+        const m = buildCarryableItemMesh(kind, true);
+        m.position.set(ix, br.baseY + 0.05, iz);
+        group.add(m);
+        worldItems.push({
+          id: `witem_dead_${br.id}_${idx}`,
+          kind,
+          mesh: m,
+          x: ix,
+          y: br.baseY + 0.05,
+          z: iz,
+          collected: false,
+          carried: false,
+        });
+      }
+      // Ambush guardians at the dead-end!
+      for (let g = 0; g < 2; g++) {
+        const ek = g === 0 ? 'raider' : 'boar';
+        const tpl = templates.enemyTemplates[ek];
+        if (!tpl) continue;
+        const em = tpl.clone(true);
+        em.position.set(endPt.x + (g === 0 ? -3.0 : 3.2), br.baseY, endPt.z - 3.5);
+        group.add(em);
+        enemies.push({
+          id: `en_dead_${br.id}_${g}`,
+          kind: ek,
+          mesh: em,
+          hp: Math.round(60 * enemyHpMult),
+          maxHp: Math.round(60 * enemyHpMult),
+          alive: true,
+          speed: ek === 'boar' ? 4.5 : 2.8,
+          attackCooldown: 1.1,
+          hitFlash: 0,
+          baseY: br.baseY,
+          isRoamingRoadBeast: ek === 'boar',
+        });
+      }
+    }
   }
 
-  const enemies = [];
-  route.enemyTypes.forEach((kind, idx) => {
-    const tpl = templates.enemyTemplates[kind];
-    if (!tpl) return;
-    const em = tpl.clone(true);
-    const ex = scavCx + 7.5 + (idx - 1) * 3.8;
-    const ez = scavZ - 6.5 - idx * 2.2;
-    em.position.set(ex, scavY, ez);
-    group.add(em);
-    enemies.push({
-      id: `en_scav_${idx}`,
-      kind,
-      mesh: em,
-      hp: Math.round((kind === 'sentry' ? 75 + day * 10 : kind === 'boar' ? 55 + day * 8 : 60 + day * 8) * enemyHpMult),
-      maxHp: 80,
-      alive: true,
-      speed: kind === 'boar' ? 4.4 : kind === 'raider' ? 2.8 : 0,
-      attackCooldown: 1.0 + idx * 0.3,
-      hitFlash: 0,
-      baseY: scavY,
-    });
-  });
+  // --- Roaming Wild Beasts (Mutant Boars) crossing roads & off-road fields (ramming damages truck!) ---
+  const roadBeastCount = 5 + day;
+  const boarTpl = templates.enemyTemplates.boar;
+  if (boarTpl) {
+    for (let i = 0; i < roadBeastCount; i++) {
+      const bz = -95 - ((stageLength - 180) * (i + 0.35)) / roadBeastCount;
+      const cx = getCenterX(bz);
+      const offroadSpread = openOffroad && i % 2 === 1 ? (i % 4 === 1 ? 18 : -18) : (i % 2 === 0 ? -2.4 : 2.4);
+      const bx = cx + offroadSpread;
+      const by = getGroundY(bx, bz);
+      const em = boarTpl.clone(true);
+      em.position.set(bx, by, bz);
+      group.add(em);
+      enemies.push({
+        id: `en_roam_boar_${i}`,
+        kind: 'boar',
+        mesh: em,
+        hp: Math.round((54 + day * 8) * enemyHpMult),
+        maxHp: Math.round((54 + day * 8) * enemyHpMult),
+        alive: true,
+        speed: 4.3,
+        attackCooldown: 1.0,
+        hitFlash: 0,
+        baseY: by,
+        isRoamingRoadBeast: true,
+        roamCenterX: bx,
+        roamPhase: i * 1.37,
+        roamAmp: openOffroad ? 7.5 : 4.2,
+      });
+    }
+  }
 
-  // Surface hazard zones: PBR dirt stretches, MudRunner deep mud bogs, & animated rippling puddles
+  const scavengeZone = { x: mainBldg.entranceX, z: mainBldg.entranceZ, radius: 15.0 };
+
+  // Surface hazard zones: PBR dirt, MudRunner deep mud bogs, & puddles
   const surfaceZones = [];
-  const dirtMat = new THREE.MeshStandardMaterial({
-    map: pbrSuite.dirtMap,
-    normalMap: pbrSuite.dirtNormal,
-    normalScale: new THREE.Vector2(1.5, 1.5),
-    roughnessMap: pbrSuite.dirtRough,
-    roughness: 0.94,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
   const puddleMat = createPhotorealWaterMaterial({
     color: '#284a63',
     opacity: 0.80,
@@ -1334,80 +1597,90 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     normalScale: 0.55,
   });
 
-  const dirtSegments = [
-    { zMin: -Math.round(stageLength * 0.42), zMax: -Math.round(stageLength * 0.28) },
-    { zMin: -Math.round(stageLength * 0.88), zMax: -Math.round(stageLength * 0.74) },
-  ];
-  for (const seg of dirtSegments) {
-    surfaceZones.push({ type: 'dirt', zMin: seg.zMin, zMax: seg.zMax, xCenter: null, radius: 0 });
-    for (let z = seg.zMax; z >= seg.zMin; z -= 8) {
-      const cx = getCenterX(z);
-      const y = getElevation(cx, z).y;
-      const patch = new THREE.Mesh(new THREE.PlaneGeometry(11.8, 8.4), dirtMat);
-      patch.rotation.x = -Math.PI / 2;
-      patch.position.set(cx, y + 0.045, z);
-      patch.receiveShadow = true;
-      group.add(patch);
+  if (biome !== 'desert') {
+    const dirtSegments = [
+      { zMin: -Math.round(stageLength * 0.38), zMax: -Math.round(stageLength * 0.28) },
+      { zMin: -Math.round(stageLength * 0.86), zMax: -Math.round(stageLength * 0.74) },
+    ];
+    for (const seg of dirtSegments) {
+      surfaceZones.push({ type: 'dirt', zMin: seg.zMin, zMax: seg.zMax, xCenter: null, radius: 0 });
+      for (let z = seg.zMax; z >= seg.zMin; z -= 8) {
+        const cx = getCenterX(z);
+        const y = getRoadY(z);
+        const patch = new THREE.Mesh(new THREE.PlaneGeometry(11.8, 8.4), dirtMat);
+        patch.rotation.x = -Math.PI / 2;
+        patch.position.set(cx, y + 0.045, z);
+        patch.receiveShadow = true;
+        group.add(patch);
+      }
     }
-  }
 
-  // MudRunner Deep Mud Bogs (3D sculpted glossy tire ruts + warning sign!)
-  const mudSegments =
-    day >= 3 || route.weather === 'rain' || route.weather === 'landslide'
-      ? [
-          { zMax: -Math.round(stageLength * 0.29), zMin: -Math.round(stageLength * 0.29) - 28 },
-          { zMax: -Math.round(stageLength * 0.78), zMin: -Math.round(stageLength * 0.78) - 32 },
-        ]
-      : [{ zMax: -Math.round(stageLength * 0.30), zMin: -Math.round(stageLength * 0.30) - 26 }];
+    // MudRunner Deep Mud Bogs (not in arid desert!)
+    const mudSegments =
+      day >= 3 || route.weather === 'rain' || route.weather === 'landslide'
+        ? [
+            { zMax: -Math.round(stageLength * 0.22), zMin: -Math.round(stageLength * 0.22) - 28 },
+            { zMax: -Math.round(stageLength * 0.68), zMin: -Math.round(stageLength * 0.68) - 32 },
+          ]
+        : [{ zMax: -Math.round(stageLength * 0.32), zMin: -Math.round(stageLength * 0.32) - 26 }];
 
-  for (const seg of mudSegments) {
-    surfaceZones.push({ type: 'mud', zMin: seg.zMin, zMax: seg.zMax, xCenter: null, radius: 0 });
-    group.add(buildMudBogRibbon(seg.zMax, seg.zMin, 5.9, getCenterX, getYRoad));
-    const signZ = seg.zMax + 7;
-    const mudSign = createRoadSign('MUD');
-    mudSign.position.set(getCenterX(signZ) + 7.2, getYRoad(signZ), signZ);
-    group.add(mudSign);
-  }
+    for (const seg of mudSegments) {
+      surfaceZones.push({ type: 'mud', zMin: seg.zMin, zMax: seg.zMax, xCenter: null, radius: 0 });
+      group.add(buildMudBogRibbon(seg.zMax, seg.zMin, 5.9, getCenterX, getRoadY));
+      const signZ = seg.zMax + 7;
+      const mudSign = createRoadSign('MUD');
+      mudSign.position.set(getCenterX(signZ) + 7.2, getRoadY(signZ), signZ);
+      group.add(mudSign);
+    }
 
-  const puddleCount = Math.max(2, Math.round((route.weather === 'rain' ? 7 : 3) * puddleMult));
-  for (let i = 0; i < puddleCount; i++) {
-    const pz = -45 - ((stageLength - 95) * (i + 0.35)) / puddleCount;
-    const cx = getCenterX(pz);
-    const px = cx + (i % 2 === 0 ? -1.8 : 1.8);
-    const py = getElevation(px, pz).y;
-    const rad = 2.6 + (i % 2) * 0.8;
-    const puddle = new THREE.Mesh(new THREE.CircleGeometry(rad, 22), puddleMat);
-    puddle.rotation.x = -Math.PI / 2;
-    puddle.position.set(px, py + 0.055, pz);
-    group.add(puddle);
-    surfaceZones.push({ type: 'puddle', zMin: pz - rad, zMax: pz + rad, xCenter: px, radius: rad });
+    const puddleCount = Math.max(2, Math.round((route.weather === 'rain' ? 8 : 4) * puddleMult));
+    for (let i = 0; i < puddleCount; i++) {
+      const pz = -55 - ((stageLength - 110) * (i + 0.35)) / puddleCount;
+      const cx = getCenterX(pz);
+      const px = cx + (i % 2 === 0 ? -1.8 : 1.8);
+      const py = getRoadY(pz);
+      const rad = 2.6 + (i % 2) * 0.8;
+      const puddle = new THREE.Mesh(new THREE.CircleGeometry(rad, 22), puddleMat);
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(px, py + 0.055, pz);
+      group.add(puddle);
+      surfaceZones.push({ type: 'puddle', zMin: pz - rad, zMax: pz + rad, xCenter: px, radius: rad });
+    }
   }
 
   const getSurface = (x, z) => {
-    for (const sz of surfaceZones) {
-      if (sz.type === 'mud' && z >= sz.zMin && z <= sz.zMax) return 'mud';
-    }
-    for (const sz of surfaceZones) {
-      if (sz.type === 'puddle') {
-        if (Math.hypot(x - sz.xCenter, z - (sz.zMin + sz.zMax) * 0.5) <= sz.radius) return 'puddle';
+    const cx = getCenterX(z);
+    const onMainRoad = Math.abs(x - cx) <= 6.6;
+    if (onMainRoad) {
+      for (const sz of surfaceZones) {
+        if (sz.type === 'mud' && z >= sz.zMin && z <= sz.zMax) return 'mud';
       }
+      for (const sz of surfaceZones) {
+        if (sz.type === 'puddle') {
+          if (Math.hypot(x - sz.xCenter, z - (sz.zMin + sz.zMax) * 0.5) <= sz.radius) return 'puddle';
+        }
+      }
+      for (const sz of surfaceZones) {
+        if (sz.type === 'dirt' && z >= sz.zMin && z <= sz.zMax) return 'dirt';
+      }
+      return 'asphalt';
     }
-    for (const sz of surfaceZones) {
-      if (sz.type === 'dirt' && z >= sz.zMin && z <= sz.zMax) return 'dirt';
-    }
-    return 'asphalt';
+    if (distToBranch(x, z) <= 4.8) return 'dirt';
+    if (biome === 'desert') return 'sand';
+    if (biome === 'plains') return 'grass';
+    return 'dirt';
   };
 
-  // Flooded road crossings (Day 3+ or rainy routes): animated photoreal water, shallow vs deep side!
+  // Flooded road crossings (Day 3+ or rainy routes, not in dry desert)
   const floodedZones = [];
-  if (day >= 3 || route.weather === 'rain') {
+  if (biome !== 'desert' && (day >= 3 || route.weather === 'rain')) {
     const floodSpecs =
       day >= 4 || route.weather === 'rain'
         ? [
-            { zMid: -Math.round(stageLength * 0.38), halfLen: 17, deepSign: 1 },
-            { zMid: -Math.round(stageLength * 0.69), halfLen: 19, deepSign: -1 },
+            { zMid: -Math.round(stageLength * 0.35), halfLen: 18, deepSign: 1 },
+            { zMid: -Math.round(stageLength * 0.65), halfLen: 20, deepSign: -1 },
           ]
-        : [{ zMid: -Math.round(stageLength * 0.66), halfLen: 17, deepSign: 1 }];
+        : [{ zMid: -Math.round(stageLength * 0.64), halfLen: 18, deepSign: 1 }];
 
     const shallowMat = createPhotorealWaterMaterial({
       color: '#257c8f',
@@ -1437,12 +1710,12 @@ export function buildRoadStage(templates, route, day, escalation = null) {
 
       const fSignZ = zMax + 8;
       const fSign = createRoadSign('FLOOD');
-      fSign.position.set(getCenterX(fSignZ) + 7.2, getYRoad(fSignZ), fSignZ);
+      fSign.position.set(getCenterX(fSignZ) + 7.2, getRoadY(fSignZ), fSignZ);
       group.add(fSign);
 
       for (let z = zMax; z >= zMin; z -= 6) {
         const cx = getCenterX(z);
-        const y = getElevation(cx, z).y;
+        const y = getRoadY(z);
         const fullWater = new THREE.Mesh(new THREE.PlaneGeometry(13.2, 6.4), shallowMat);
         fullWater.rotation.x = -Math.PI / 2;
         fullWater.position.set(cx, y + 0.18, z);
@@ -1454,10 +1727,9 @@ export function buildRoadStage(templates, route, day, escalation = null) {
         group.add(deepChannel);
       }
 
-      // Roadside depth marker poles (blooming blue = shallow safe line, red = deep hydrolock hazard)
       for (const pz of [zMax - 2, spec.zMid, zMin + 2]) {
         const cx = getCenterX(pz);
-        const y = getElevation(cx, pz).y;
+        const y = getRoadY(pz);
         const safePole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.85, 8), safePoleMat);
         safePole.position.set(cx - spec.deepSign * 5.8, y + 0.92, pz);
         group.add(safePole);
@@ -1473,9 +1745,9 @@ export function buildRoadStage(templates, route, day, escalation = null) {
     for (const fz of floodedZones) {
       if (z >= fz.zMin && z <= fz.zMax) {
         const cx = getCenterX(z);
-        // -1 on shallow shoulder -> +1 on deep side
+        if (Math.abs(x - cx) > 7.5) return 0; // Going around off-road avoids road flooding!
         const sideNorm = Math.max(-1, Math.min(1, ((x - cx) * fz.deepSign) / 5.2));
-        const t = (sideNorm + 1) * 0.5; // 0 = shallow (0.24m), 1 = deep (0.74..0.84m)
+        const t = (sideNorm + 1) * 0.5;
         return 0.24 + t * (fz.maxDepth - 0.24);
       }
     }
@@ -1484,58 +1756,43 @@ export function buildRoadStage(templates, route, day, escalation = null) {
 
   // Goal Torii Gate
   const goalZ = -stageLength;
+  const goalX = getCenterX(goalZ);
   const goalTorii = toriiTpl.clone(true);
-  goalTorii.position.set(0, 0, goalZ);
-  goalTorii.scale.setScalar(1.6);
+  goalTorii.position.set(goalX, 0, goalZ);
+  goalTorii.scale.setScalar(1.65);
   group.add(goalTorii);
 
   const waypointBeacon = createWaypointBeacon();
   group.add(waypointBeacon);
 
-  // Exact 3D ground height (road + sculpted mountain valley slopes) & solid colliders for on-foot physics
-  const getGroundY = (x, z) => {
-    const roadY = getElevation(x, z).y;
-    const cx = getCenterX(z);
-    if (Math.abs(x - cx) <= 6.5) return roadY;
-    const terrainY = sampleValleyTerrainY(x, z, 6.8, getCenterX, getYRoad, stageLength, roadFlatZones);
-    return Math.max(roadY - 0.14, terrainY);
-  };
-
-  group.updateMatrixWorld(true);
-  const colliders = [];
-  const kBox = new THREE.Box3().setFromObject(konbini);
-  if (!kBox.isEmpty()) {
-    // Konbini building footprint (shrunk slightly on overhang eaves so walls feel exact)
-    colliders.push({
-      type: 'box',
-      minX: kBox.min.x + 0.35,
-      maxX: kBox.max.x - 0.35,
-      minZ: kBox.min.z + 0.35,
-      maxZ: kBox.max.z - 0.35,
-    });
-  }
+  // Add rock/pole/torii colliders (building wall colliders were already added by buildMultiRoomBuilding!)
   for (const obs of obstacles) {
     if (!obs.isCone) colliders.push({ type: 'circle', x: obs.x, z: obs.z, r: obs.radius + 0.12 });
   }
   for (const p of roadPoles) {
     colliders.push({ type: 'circle', x: p.x, z: p.z, r: 0.36 });
   }
-  // Goal Torii left & right pillars
-  colliders.push({ type: 'circle', x: -3.2, z: goalZ, r: 0.45 });
-  colliders.push({ type: 'circle', x: 3.2, z: goalZ, r: 0.45 });
+  colliders.push({ type: 'circle', x: goalX - 3.2, z: goalZ, r: 0.45 });
+  colliders.push({ type: 'circle', x: goalX + 3.2, z: goalZ, r: 0.45 });
 
   return {
     group,
+    biome,
+    openOffroad,
     stageLength,
     roadHalfWidth: 6.4,
     obstacles,
     colliders,
     enemies,
     crates,
+    worldItems,
+    buildings,
+    branches,
     scavengeZone,
     floodedZones,
     gateArmPivot: null,
     waypointBeacon,
+    goalX,
     goalZ,
     getElevation,
     getGroundY,
