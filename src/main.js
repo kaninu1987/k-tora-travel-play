@@ -4070,7 +4070,10 @@ class KtoraTravelGame {
     if (this.truckRig?.headlights) {
       for (const spot of this.truckRig.headlights) spot.visible = this.headlightsOn;
       if (this.truckRig.lensMat) {
-        this.truckRig.lensMat.color.set(this.headlightsOn ? '#fff9db' : '#78716c');
+        this.truckRig.lensMat.color.set(this.headlightsOn ? '#fffef0' : '#ccc8bc');
+        if ('emissiveIntensity' in this.truckRig.lensMat) {
+          this.truckRig.lensMat.emissiveIntensity = this.headlightsOn ? 0.72 : 0.06;
+        }
       }
     }
     this.ui.setHeadlightsUi(this.headlightsOn);
@@ -4092,6 +4095,27 @@ class KtoraTravelGame {
     r.root.rotation.set(v.pitch, v.heading, v.roll);
 
     if (r.steeringWheel) r.steeringWheel.rotation.z = v.steer * 2.4;
+    // Live Ackermann visual front wheel steering!
+    if (r.wheelSteerFL) r.wheelSteerFL.rotation.y = v.steer * 0.52;
+    if (r.wheelSteerFR) r.wheelSteerFR.rotation.y = v.steer * 0.52;
+
+    // Live animated hanging 3-pedal assembly + ignition key turn!
+    if (r.pedalClutch) r.pedalClutch.rotation.x = v.clutch * 0.42;
+    if (r.pedalBrake) r.pedalBrake.rotation.x = v.brake * 0.36;
+    if (r.pedalGas) r.pedalGas.rotation.x = v.throttle * 0.38;
+    if (r.ignitionKey) {
+      const targetKey = v.engineOn ? 0.55 : 0.0;
+      r.ignitionKey.rotation.x += (targetKey - r.ignitionKey.rotation.x) * 0.22;
+    }
+
+    // Dynamic Brake Lamp & Reverse Lamp glow!
+    if (r.brakeLightMat) {
+      r.brakeLightMat.emissiveIntensity = v.brake > 0.05 || v.handbrake ? 1.85 : this.headlightsOn ? 0.65 : 0.32;
+    }
+    if (r.reverseLightMat) {
+      r.reverseLightMat.emissiveIntensity = v.gear === -1 && v.engineOn ? 1.7 : 0.05;
+    }
+
     if (r.gearShifter) {
       const [sx, sz] = GEAR_SHIFTER_3D_ANGLES[v.gear] ?? [0, 0];
       r.gearShifter.rotation.z += (sx - r.gearShifter.rotation.z) * 0.28;
@@ -4108,7 +4132,7 @@ class KtoraTravelGame {
       r.mascotPivot.rotation.x += (targetMx - r.mascotPivot.rotation.x) * 0.18;
     }
     if (r.wiperL && r.wiperR) {
-      const ang = this.weather === 'rain' ? -0.78 + Math.sin(v.wiperPhase) * 0.58 : -1.34;
+      const ang = this.weather === 'rain' ? -0.74 + Math.sin(v.wiperPhase) * 0.56 : -1.32;
       r.wiperL.rotation.z = ang;
       r.wiperR.rotation.z = ang;
     }
@@ -4159,18 +4183,18 @@ class KtoraTravelGame {
       return;
     }
     if (this.cameraMode === 'chase') {
-      const localChase = new THREE.Vector3(0, 2.55, 5.2);
+      const localChase = new THREE.Vector3(0, 2.38, 4.75);
       const worldChase = localChase.applyMatrix4(this.truckRig.root.matrixWorld);
       this.camera.position.lerp(worldChase, 0.22);
-      const lookTarget = new THREE.Vector3(0, 1.15, -3.5).applyMatrix4(this.truckRig.root.matrixWorld);
+      const lookTarget = new THREE.Vector3(0, 1.05, -2.6).applyMatrix4(this.truckRig.root.matrixWorld);
       this.camera.lookAt(lookTarget);
       return;
     }
-    const localEye = new THREE.Vector3(0.32, 1.44, -0.40);
+    const localEye = new THREE.Vector3(0.32, 1.40, -0.46);
     const worldEye = localEye.applyMatrix4(this.truckRig.root.matrixWorld);
     this.camera.position.copy(worldEye);
     this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.set(-0.07 + this.vehicle.pitch, this.vehicle.heading + this.vehicle.steer * 0.07 + 0.06, this.vehicle.roll * 0.6);
+    this.camera.rotation.set(-0.105 + this.vehicle.pitch, this.vehicle.heading + this.vehicle.steer * 0.07 + 0.06, this.vehicle.roll * 0.6);
   }
 
   animateHaruka(dt) {

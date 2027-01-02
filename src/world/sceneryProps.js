@@ -590,70 +590,22 @@ export function buildWeatheredBoulder(radius = 1.0, seed = 1) {
 }
 
 /**
- * Adds commercial-grade interior details & working dual SpotLight headlights to the Kei Truck rig.
+ * Attaches working dual SpotLight headlights aligned to keiTruckModel's fluted halogen lenses
+ * and wires MascotPivot + headlight lens material cleanly (no duplicate cockpit meshes!).
  */
 export function augmentTruckCockpit(root) {
-  const darkMat = new THREE.MeshStandardMaterial({ color: '#181e24', roughness: 0.65, metalness: 0.25 });
   const chromeMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.2, metalness: 0.85 });
+  const mascotPivot = root.getObjectByName('MascotPivot') ?? new THREE.Group();
+  const truckModel = root.getObjectByName('HighDetailKeiTruck');
+  const lensMat = truckModel?.userData?.mats?.headlightLensMat ?? new THREE.MeshBasicMaterial({ color: '#fff7d6' });
 
-  // Interior Rearview Mirror (top-center of windshield)
-  const mirrorGroup = new THREE.Group();
-  mirrorGroup.position.set(0.0, 1.67, -0.96);
-  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.1, 6), darkMat);
-  stalk.position.y = 0.05;
-  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.068, 0.025), darkMat);
-  const glass = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.22, 0.052),
-    new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.12, metalness: 0.9 })
-  );
-  glass.position.z = 0.014;
-  mirrorGroup.add(stalk, housing, glass);
-  root.add(mirrorGroup);
-
-  // Driver Sun Visor
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.016, 0.14), darkMat);
-  visor.position.set(0.30, 1.72, -0.94);
-  visor.rotation.x = 0.18;
-  root.add(visor);
-
-  // Retro Cassette Deck on center dash
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.075, 0.03), darkMat);
-  deck.position.set(0.0, 1.02, -1.03);
-  const deckLed = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.11, 0.022),
-    new THREE.MeshBasicMaterial({ color: '#38bdf8' })
-  );
-  deckLed.position.set(-0.02, 1.025, -1.013);
-  root.add(deck, deckLed);
-
-  // Cute bobbing dashboard Daruma mascot (sways with G-forces!)
-  const mascotPivot = new THREE.Group();
-  mascotPivot.position.set(0.02, 1.15, -1.06);
-  const darumaBody = new THREE.Mesh(
-    new THREE.SphereGeometry(0.042, 12, 10),
-    new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.4 })
-  );
-  darumaBody.position.y = 0.042;
-  const darumaFace = new THREE.Mesh(
-    new THREE.CircleGeometry(0.024, 10),
-    new THREE.MeshBasicMaterial({ color: '#fef3c7' })
-  );
-  darumaFace.position.set(0, 0.048, 0.038);
-  mascotPivot.add(darumaBody, darumaFace);
-  root.add(mascotPivot);
-
-  // Dual Working Headlights (SpotLights + Lens glow)
+  // Dual Working Headlight SpotLights aligned strictly with keiTruckModel lenses (x=±0.505, y=0.76, z=-1.58)
   const headlights = [];
-  const lensMat = new THREE.MeshBasicMaterial({ color: '#fff7d6' });
   for (const side of [-1, 1]) {
-    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.04), lensMat);
-    lens.position.set(side * 0.54, 0.68, -1.56);
-    root.add(lens);
-
-    const spot = new THREE.SpotLight('#fff2cc', 22, 58, Math.PI * 0.24, 0.55, 1.35);
-    spot.position.set(side * 0.54, 0.72, -1.58);
+    const spot = new THREE.SpotLight('#fff2cc', 24, 62, Math.PI * 0.25, 0.55, 1.35);
+    spot.position.set(side * 0.505, 0.76, -1.60);
     const target = new THREE.Object3D();
-    target.position.set(side * 0.35, 0.1, -18);
+    target.position.set(side * 0.35, 0.08, -19);
     root.add(spot, target);
     spot.target = target;
     spot.visible = false;

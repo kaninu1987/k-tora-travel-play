@@ -281,121 +281,162 @@ function createContactShadow(radius = 1.4) {
 }
 
 /**
- * Creates a live-updating 3D dashboard instrument cluster texture (Kei Truck analog gauges + warning LEDs).
+ * Creates a live-updating 1990s Japanese Kei Truck analog instrument cluster
+ * with warm amber incandescent backlighting, mechanical 6-digit odometer, fuel/oil/temp sub-gauges,
+ * central speedometer, right tachometer, and warning lamps (PKB / OIL / ENG / 4WD / CLU).
  */
 function create3DDashCluster() {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 192;
+  canvas.height = 176;
   const ctx = canvas.getContext('2d');
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
 
   const draw = (v) => {
-    ctx.fillStyle = '#0c1014';
-    ctx.fillRect(0, 0, 512, 192);
+    const lit = Boolean(v.engineOn);
+    // Matte recessed cluster housing
+    ctx.fillStyle = lit ? '#0c0a08' : '#090a0c';
+    ctx.fillRect(0, 0, 512, 176);
 
-    // Subtle bezel border
-    ctx.strokeStyle = '#2c3640';
+    // Subtle warm amber incandescent backlight glow when engine/ignition is ON
+    if (lit) {
+      const bgGlow = ctx.createRadialGradient(256, 88, 20, 256, 88, 240);
+      bgGlow.addColorStop(0, 'rgba(245, 158, 11, 0.16)');
+      bgGlow.addColorStop(1, 'rgba(120, 53, 15, 0.04)');
+      ctx.fillStyle = bgGlow;
+      ctx.fillRect(0, 0, 512, 176);
+    }
+
+    ctx.strokeStyle = '#252930';
     ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, 504, 184);
+    ctx.strokeRect(3, 3, 506, 170);
 
-    // Helper for analog dial
-    const drawDial = (cx, cy, r, maxVal, val, redStart, label, unit, step) => {
+    const dialInk = lit ? '#f5c26b' : '#7b828c';
+    const needleCol = lit ? '#ff6b2b' : '#b8532a';
+
+    // Helper for authentic 90s analog dial
+    const drawDial = (cx, cy, r, maxVal, val, redStart, label, step, showNums = false) => {
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#141a20';
+      ctx.fillStyle = '#111316';
       ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#3c424c';
       ctx.stroke();
 
-      const startAng = Math.PI * 0.75;
-      const sweep = Math.PI * 1.5;
+      const startAng = Math.PI * 0.78;
+      const sweep = Math.PI * 1.44;
 
-      // Redline arc
       if (redStart < maxVal) {
         const rs = startAng + (redStart / maxVal) * sweep;
         ctx.beginPath();
-        ctx.arc(cx, cy, r - 8, rs, startAng + sweep);
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 6;
+        ctx.arc(cx, cy, r - 7, rs, startAng + sweep);
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 5;
         ctx.stroke();
       }
 
-      // Ticks
       for (let i = 0; i <= maxVal; i += step) {
         const ang = startAng + (i / maxVal) * sweep;
-        const inner = r - 14;
-        const outer = r - 4;
+        const inner = r - 12;
+        const outer = r - 3;
         ctx.beginPath();
         ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
         ctx.lineTo(cx + Math.cos(ang) * outer, cy + Math.sin(ang) * outer);
-        ctx.strokeStyle = i >= redStart ? '#f87171' : '#cbd5e1';
+        ctx.strokeStyle = i >= redStart ? '#ef4444' : dialInk;
         ctx.lineWidth = 2;
         ctx.stroke();
+
+        if (showNums) {
+          ctx.fillStyle = i >= redStart ? '#f87171' : dialInk;
+          ctx.font = 'bold 11px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(String(i), cx + Math.cos(ang) * (r - 22), cy + Math.sin(ang) * (r - 22) + 4);
+        }
       }
 
-      // Label
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = 'bold 13px monospace';
+      ctx.fillStyle = lit ? '#c49854' : '#64748b';
+      ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(label, cx, cy + 28);
-      ctx.font = '11px monospace';
-      ctx.fillText(unit, cx, cy + 42);
+      ctx.fillText(label, cx, cy - 16);
 
-      // Needle
+      // Tapered incandescent needle
       const clamped = Math.max(0, Math.min(maxVal, val));
-      const needleAng = startAng + (clamped / maxVal) * sweep;
+      const nAng = startAng + (clamped / maxVal) * sweep;
       ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(needleAng) * (r - 12), cy + Math.sin(needleAng) * (r - 12));
-      ctx.strokeStyle = '#f97316';
-      ctx.lineWidth = 3.5;
+      ctx.moveTo(cx - Math.cos(nAng) * 8, cy - Math.sin(nAng) * 8);
+      ctx.lineTo(cx + Math.cos(nAng) * (r - 11), cy + Math.sin(nAng) * (r - 11));
+      ctx.strokeStyle = needleCol;
+      ctx.lineWidth = 3;
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
-      ctx.fillStyle = '#e2e8f0';
+      ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#2c3138';
       ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
       ctx.restore();
     };
 
-    // Left dial: Tachometer (0..8 x1000 RPM)
-    drawDial(105, 98, 74, 8, v.rpm / 1000, 7, 'TACH', 'x1000', 1);
+    // Left Sub-Dial: Fuel Gauge (E..F) + Oil Level mini bar
+    drawDial(84, 74, 48, 100, v.fuel ?? 80, 101, 'FUEL', 25, false);
+    ctx.fillStyle = dialInk;
+    ctx.font = 'bold 10px monospace';
+    ctx.fillText('E', 50, 106);
+    ctx.fillText('F', 112, 106);
 
-    // Right dial: Speedometer (0..140 km/h)
+    // Center Large Speedometer (0..140 km/h) + Mechanical 6-Digit Drum Odometer ("184392")!
     const kmh = Math.abs(v.speed) * 3.6;
-    drawDial(407, 98, 74, 140, kmh, 140, 'SPEED', 'km/h', 20);
-
-    // Center Gear Digital Readout
-    ctx.fillStyle = '#090d10';
-    ctx.fillRect(212, 24, 88, 72);
-    ctx.strokeStyle = v.gearGrindFlash > 0 ? '#ef4444' : '#f59e0b';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(212, 24, 88, 72);
-
-    const gText = v.gear === -1 ? 'R' : v.gear === 0 ? 'N' : `${v.gear}`;
-    ctx.fillStyle = v.gear === -1 ? '#f87171' : v.gear === 0 ? '#38bdf8' : '#fbbf24';
-    ctx.font = 'bold 48px monospace';
+    drawDial(248, 86, 72, 140, kmh, 140, 'km/h', 20, true);
+    ctx.fillStyle = '#07080a';
+    ctx.fillRect(212, 110, 72, 18);
+    ctx.strokeStyle = '#333942';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(212, 110, 72, 18);
+    const odoKm = 184392 + Math.floor(Math.max(0, -(v.z || 0)) / 100);
+    ctx.fillStyle = '#e5e7eb';
+    ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(gText, 256, 76);
+    ctx.fillText(String(odoKm).padStart(6, '0'), 248, 123);
 
-    // Warning lamps
+    // Right Tachometer (0..8 x1000 RPM)
+    drawDial(412, 82, 62, 8, (v.rpm || 0) / 1000, 7, 'x1000', 1, true);
+
+    // Bottom Warning Indicator Lamp Strip (PKB / OIL / ENG / 4WD / CLU)
     const drawLamp = (x, y, text, active, color) => {
-      ctx.fillStyle = active ? color : '#1e252c';
-      ctx.fillRect(x, y, 42, 22);
-      ctx.fillStyle = active ? '#0b0f13' : '#475569';
-      ctx.font = 'bold 11px monospace';
+      ctx.fillStyle = active ? color : '#171b20';
+      ctx.fillRect(x, y, 42, 19);
+      ctx.strokeStyle = '#2a3038';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, 42, 19);
+      ctx.fillStyle = active ? '#0b0e11' : '#3d4550';
+      ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(text, x + 21, y + 15);
+      ctx.fillText(text, x + 21, y + 13);
     };
 
-    drawLamp(208, 112, 'PKB', v.handbrake, '#ef4444');
-    drawLamp(260, 112, 'ENG', !v.engineOn, '#f59e0b');
-    drawLamp(208, 142, 'CLU', v.clutch >= 0.62, '#38bdf8');
-    drawLamp(260, 142, v.fourWheelDrive ? '4WD' : 'FUEL', v.fourWheelDrive || v.fuel < 22, v.fourWheelDrive ? '#22c55e' : '#f97316');
+    const lowOil = (v.oil ?? 100) < 22;
+    drawLamp(24, 144, 'PKB', v.handbrake, '#ef4444');
+    drawLamp(72, 144, 'OIL', !lit || lowOil, '#ef4444');
+    drawLamp(120, 144, 'ENG', !lit, '#f59e0b');
+    drawLamp(364, 144, '4WD', v.fourWheelDrive, '#22c55e');
+    drawLamp(412, 144, 'CLU', v.clutch >= 0.62, '#38bdf8');
+
+    // Gear badge box at bottom right corner
+    const gText = v.gear === -1 ? 'R' : v.gear === 0 ? 'N' : `${v.gear}`;
+    ctx.fillStyle = '#0c1015';
+    ctx.fillRect(462, 138, 34, 28);
+    ctx.strokeStyle = v.gearGrindFlash > 0 ? '#ef4444' : '#f59e0b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(462, 138, 34, 28);
+    ctx.fillStyle = v.gear === -1 ? '#f87171' : v.gear === 0 ? '#38bdf8' : '#fbbf24';
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(gText, 479, 159);
 
     texture.needsUpdate = true;
   };
@@ -410,8 +451,8 @@ export function buildTruckRig(templates) {
   const truckClone = buildHighDetailKeiTruck();
   root.add(truckClone);
 
-  const shadow = createContactShadow(2.15);
-  shadow.scale.set(0.85, 1, 1.32);
+  const shadow = createContactShadow(2.2);
+  shadow.scale.set(0.86, 1, 1.34);
   root.add(shadow);
 
   // Passenger seat Haruka (left seat in RHD kei truck)
@@ -421,36 +462,49 @@ export function buildTruckRig(templates) {
   harukaRoot.position.set(-0.38, 0.69, -0.58);
   root.add(harukaRoot);
 
-  // Live 3D Instrument Cluster mounted on right-side dashboard behind steering wheel
+  // Live 3D Instrument Cluster recessed inside molded binnacle hood behind steering wheel!
   const dashCluster = create3DDashCluster();
-  const clusterGeo = new THREE.PlaneGeometry(0.36, 0.135);
+  const clusterGeo = new THREE.PlaneGeometry(0.36, 0.118);
   const clusterMat = new THREE.MeshBasicMaterial({ map: dashCluster.texture });
   const clusterMesh = new THREE.Mesh(clusterGeo, clusterMat);
-  clusterMesh.position.set(0.32, 1.07, -1.03);
-  clusterMesh.rotation.x = -0.22;
+  clusterMesh.position.set(0.32, 1.136, -1.112);
+  clusterMesh.rotation.x = -0.05;
   root.add(clusterMesh);
 
-  // 3D Handbrake Lever between driver & passenger seats
+  // 3D Handbrake Lever between driver & passenger seats (exact VR grab center: 0.06, 0.72, -0.52!)
+  const hbBoot = new THREE.Mesh(
+    new THREE.BoxGeometry(0.065, 0.055, 0.19),
+    new THREE.MeshStandardMaterial({ color: '#1b1e23', roughness: 0.85 })
+  );
+  hbBoot.position.set(0.06, 0.615, -0.52);
+  root.add(hbBoot);
+
   const handbrakePivot = new THREE.Group();
-  handbrakePivot.position.set(0.06, 0.64, -0.52);
+  handbrakePivot.position.set(0.06, 0.62, -0.52);
   const hbBar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.014, 0.016, 0.28, 8),
-    new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.55, metalness: 0.4 })
+    new THREE.CylinderGeometry(0.011, 0.014, 0.24, 10),
+    new THREE.MeshStandardMaterial({ color: '#272c33', roughness: 0.55, metalness: 0.5 })
   );
-  hbBar.position.set(0, 0.13, -0.05);
-  hbBar.rotation.x = -0.45;
+  hbBar.position.set(0, 0.11, -0.045);
+  hbBar.rotation.x = -0.42;
   const hbGrip = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.02, 0.018, 0.09, 8),
-    new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.4 })
+    new THREE.CylinderGeometry(0.019, 0.017, 0.105, 12),
+    new THREE.MeshStandardMaterial({ color: '#1c1f24', roughness: 0.78 })
   );
-  hbGrip.position.set(0, 0.24, -0.10);
-  hbGrip.rotation.x = -0.45;
-  handbrakePivot.add(hbBar, hbGrip);
+  hbGrip.position.set(0, 0.215, -0.09);
+  hbGrip.rotation.x = -0.42;
+  const hbBtn = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0085, 0.0085, 0.022, 10),
+    new THREE.MeshStandardMaterial({ color: '#d1d5db', roughness: 0.22, metalness: 0.9 })
+  );
+  hbBtn.position.set(0, 0.264, -0.112);
+  hbBtn.rotation.x = -0.42;
+  handbrakePivot.add(hbBar, hbGrip, hbBtn);
   root.add(handbrakePivot);
 
-  // Subtle warm cab instrument ambient light
-  const cabLight = new THREE.PointLight('#ffb966', 0.45, 2.2);
-  cabLight.position.set(0.18, 1.24, -0.75);
+  // Subtle warm cab instrument ambient light so dashboard grain & steering wheel read naturally without bloom blowout
+  const cabLight = new THREE.PointLight('#ffbe70', 0.26, 2.2);
+  cabLight.position.set(0.14, 1.32, -0.78);
   root.add(cabLight);
 
   const cockpitExtra = augmentTruckCockpit(root);
@@ -460,6 +514,12 @@ export function buildTruckRig(templates) {
   const wiperL = truckClone.getObjectByName('WiperLPivot') ?? null;
   const wiperR = truckClone.getObjectByName('WiperRPivot') ?? null;
   const snorkelAssembly = truckClone.getObjectByName('SnorkelAssembly') ?? null;
+  const wheelSteerFL = truckClone.getObjectByName('WheelSteerFL') ?? null;
+  const wheelSteerFR = truckClone.getObjectByName('WheelSteerFR') ?? null;
+  const pedalClutch = truckClone.getObjectByName('PedalClutchPivot') ?? null;
+  const pedalBrake = truckClone.getObjectByName('PedalBrakePivot') ?? null;
+  const pedalGas = truckClone.getObjectByName('PedalGasPivot') ?? null;
+  const ignitionKey = truckClone.getObjectByName('IgnitionKeyPivot') ?? null;
   const wheels = ['WheelFL', 'WheelFR', 'WheelRL', 'WheelRR']
     .map((n) => truckClone.getObjectByName(n))
     .filter(Boolean);
@@ -469,6 +529,8 @@ export function buildTruckRig(templates) {
   const cargoBedGroup = new THREE.Group();
   cargoBedGroup.name = 'CargoBed3D';
   root.add(cargoBedGroup);
+
+  const truckMats = truckClone.userData?.mats || {};
 
   return {
     root,
@@ -480,6 +542,14 @@ export function buildTruckRig(templates) {
     snorkelAssembly,
     cargoBedGroup,
     wheels,
+    wheelSteerFL,
+    wheelSteerFR,
+    pedalClutch,
+    pedalBrake,
+    pedalGas,
+    ignitionKey,
+    brakeLightMat: truckMats.tailRedMat ?? null,
+    reverseLightMat: truckMats.tailWhiteMat ?? null,
     harukaRoot,
     harukaHead,
     mascotPivot: cockpitExtra.mascotPivot,
