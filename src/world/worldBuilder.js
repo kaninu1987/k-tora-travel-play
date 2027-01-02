@@ -3,6 +3,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildMultiRoomBuilding } from './buildingGenerator.js';
 import { buildCarryableItemMesh } from './cargoBed3D.js';
 import {
+  createEnemyEntity,
+  pickRoadBeastKind,
+  pickRoadblockSquad,
+  pickSalvageSquad,
+} from './enemyModels.js';
+import {
   buildDesertScenery,
   buildPowerLineNetwork,
   buildRealisticCedarForest,
@@ -11,6 +17,7 @@ import {
   buildSculptedValleyTerrain,
   sampleValleyTerrainY,
 } from './foliageAndTerrain.js';
+import { buildHighDetailHaruka } from './harukaModel.js';
 import { buildHighDetailKeiTruck } from './keiTruckModel.js';
 import {
   createPhotorealWaterMaterial,
@@ -25,6 +32,7 @@ import {
   buildWeatheredBoulder,
   createRoadSign,
 } from './sceneryProps.js';
+import { pickAmmoLootKind } from './weaponModels.js';
 
 export async function loadAllAssets() {
   const gltfLoader = new GLTFLoader();
@@ -455,9 +463,9 @@ export function buildTruckRig(templates) {
   shadow.scale.set(0.86, 1, 1.34);
   root.add(shadow);
 
-  // Passenger seat Haruka (left seat in RHD kei truck)
+  // Passenger seat Haruka (v7.0 high-detail articulated model matching official portrait!)
   const harukaRoot = new THREE.Group();
-  const harukaClone = templates.harukaScene.clone(true);
+  const harukaClone = buildHighDetailHaruka();
   harukaRoot.add(harukaClone);
   harukaRoot.position.set(-0.38, 0.69, -0.58);
   root.add(harukaRoot);
@@ -1596,61 +1604,55 @@ export function buildRoadStage(templates, route, day, escalation = null) {
           carried: false,
         });
       }
-      // Ambush guardians at the dead-end!
+      // Ambush guardians at the dead-end (progressive Day 1-5+!)
       for (let g = 0; g < 2; g++) {
-        const ek = g === 0 ? 'raider' : 'boar';
-        const tpl = templates.enemyTemplates[ek];
-        if (!tpl) continue;
-        const em = tpl.clone(true);
-        em.position.set(endPt.x + (g === 0 ? -3.0 : 3.2), br.baseY, endPt.z - 3.5);
-        group.add(em);
-        enemies.push({
+        const ek =
+          day >= 5 && g === 0
+            ? 'stalker'
+            : day >= 4 && g === 0
+              ? 'heavy_raider'
+              : g === 0
+                ? 'raider'
+                : pickRoadBeastKind(day, g + day);
+        const enemy = createEnemyEntity(ek, {
           id: `en_dead_${br.id}_${g}`,
-          kind: ek,
-          mesh: em,
-          hp: Math.round(60 * enemyHpMult),
-          maxHp: Math.round(60 * enemyHpMult),
-          alive: true,
-          speed: ek === 'boar' ? 4.5 : 2.8,
+          x: endPt.x + (g === 0 ? -3.0 : 3.2),
+          y: br.baseY,
+          z: endPt.z - 3.5,
+          day,
+          hpMult: enemyHpMult,
           attackCooldown: 1.1,
-          hitFlash: 0,
-          baseY: br.baseY,
-          isRoamingRoadBeast: ek === 'boar',
         });
+        group.add(enemy.mesh);
+        enemies.push(enemy);
       }
     }
   }
 
-  // --- Roaming Wild Beasts (Mutant Boars) crossing roads & off-road fields (ramming damages truck!) ---
+  // --- Roaming Wild Beasts & Mutants crossing roads & off-road fields (ramming damages truck!) ---
   const roadBeastCount = 5 + day;
-  const boarTpl = templates.enemyTemplates.boar;
-  if (boarTpl) {
-    for (let i = 0; i < roadBeastCount; i++) {
-      const bz = -95 - ((stageLength - 180) * (i + 0.35)) / roadBeastCount;
-      const cx = getCenterX(bz);
-      const offroadSpread = openOffroad && i % 2 === 1 ? (i % 4 === 1 ? 18 : -18) : (i % 2 === 0 ? -2.4 : 2.4);
-      const bx = cx + offroadSpread;
-      const by = getGroundY(bx, bz);
-      const em = boarTpl.clone(true);
-      em.position.set(bx, by, bz);
-      group.add(em);
-      enemies.push({
-        id: `en_roam_boar_${i}`,
-        kind: 'boar',
-        mesh: em,
-        hp: Math.round((54 + day * 8) * enemyHpMult),
-        maxHp: Math.round((54 + day * 8) * enemyHpMult),
-        alive: true,
-        speed: 4.3,
-        attackCooldown: 1.0,
-        hitFlash: 0,
-        baseY: by,
-        isRoamingRoadBeast: true,
-        roamCenterX: bx,
-        roamPhase: i * 1.37,
-        roamAmp: openOffroad ? 7.5 : 4.2,
-      });
-    }
+  for (let i = 0; i < roadBeastCount; i++) {
+    const bz = -95 - ((stageLength - 180) * (i + 0.35)) / roadBeastCount;
+    const cx = getCenterX(bz);
+    const offroadSpread = openOffroad && i % 2 === 1 ? (i % 4 === 1 ? 18 : -18) : (i % 2 === 0 ? -2.4 : 2.4);
+    const bx = cx + offroadSpread;
+    const by = getGroundY(bx, bz);
+    const ek = pickRoadBeastKind(day, i);
+    const enemy = createEnemyEntity(ek, {
+      id: `en_roam_${ek}_${i}`,
+      x: bx,
+      y: by,
+      z: bz,
+      day,
+      hpMult: enemyHpMult,
+      attackCooldown: 1.0,
+      isRoamingRoadBeast: true,
+      roamCenterX: bx,
+      roamPhase: i * 1.37,
+      roamAmp: openOffroad ? 7.5 : 4.2,
+    });
+    group.add(enemy.mesh);
+    enemies.push(enemy);
   }
 
   const scavengeZone = { x: mainBldg.entranceX, z: mainBldg.entranceZ, radius: 15.0 };
@@ -1835,7 +1837,6 @@ export function buildRoadStage(templates, route, day, escalation = null) {
   const waypointBeacon = createWaypointBeacon();
   group.add(waypointBeacon);
 
-  // Add rock/pole/torii colliders (building wall colliders were already added by buildMultiRoomBuilding!)
   for (const obs of obstacles) {
     if (!obs.isCone) colliders.push({ type: 'circle', x: obs.x, z: obs.z, r: obs.radius + 0.12 });
   }
@@ -1880,33 +1881,26 @@ export function spawnEncounterActors(stage, templates, kind, truckZ, day, mode) 
   if (mode === 'combat') {
     const kinds =
       kind === 'boar_herd'
-        ? ['boar', 'boar', 'boar']
+        ? [0, 1, 2].map((i) => pickRoadBeastKind(day, i))
         : kind === 'raider_roadblock'
-          ? ['raider', 'raider', 'sentry']
-          : ['boar', 'sentry'];
+          ? pickRoadblockSquad(day)
+          : pickSalvageSquad(day);
     kinds.forEach((ek, i) => {
-      const tpl = templates.enemyTemplates[ek];
-      if (!tpl) return;
-      const m = tpl.clone(true);
-      m.position.set(cx + (i - 1) * 3.4, elevY, baseZ - i * 2.5);
-      stage.group.add(m);
-      stage.enemies.push({
+      const enemy = createEnemyEntity(ek, {
         id: `enc_en_${Date.now()}_${i}`,
-        kind: ek,
-        mesh: m,
-        hp: 55 + day * 10,
-        maxHp: 55 + day * 10,
-        alive: true,
-        speed: ek === 'boar' ? 4.6 : ek === 'raider' ? 2.9 : 0,
+        x: cx + (i - (kinds.length - 1) * 0.5) * 3.0,
+        y: elevY,
+        z: baseZ - i * 2.4,
+        day,
         attackCooldown: 0.9 + i * 0.3,
-        hitFlash: 0,
-        baseY: elevY,
       });
+      stage.group.add(enemy.mesh);
+      stage.enemies.push(enemy);
     });
 
     const lootTable =
       kind === 'raider_roadblock'
-        ? [['engine_part', 'scrap'], ['fuel', 'ammo']]
+        ? [['engine_part', 'scrap'], ['fuel', pickAmmoLootKind(day)]]
         : [['fuel', 'medkit']];
     lootTable.forEach((loot, i) => {
       const cr = templates.propTemplates.LootCrate.clone(true);

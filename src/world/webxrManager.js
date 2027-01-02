@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WEAPON_SPECS } from './weaponModels.js';
 
 /**
  * WebXR (VR) Manager for K-tora travel — v4.7 Tactile Cockpit Grab Controls
@@ -619,14 +620,15 @@ export class WebXrManager {
       gHand.ctrl.getWorldPosition(this._tmpWorld);
       gHand.ctrl.getWorldQuaternion(this._tmpQuat);
 
-      const isLongGun = weaponId === 'shotgun' || weaponId === 'rifle';
+      const wSpec = WEAPON_SPECS[weaponId] || WEAPON_SPECS.revolver;
+      const isLongGun = !wSpec.oneHanded;
       let twoHanded = false;
 
       if (oHand && oHand.connected && oGp && manualReloadState === 'idle') {
         oHand.ctrl.getWorldPosition(this._tmpWorld2);
         const offGripping = (oGp.buttons?.[1]?.value ?? 0) > 0.55;
         if (!isLongGun) {
-          // 1-handed Revolver: bringing off-hand close to gun hand stabilizes sway & recoil!
+          // 1-handed Pistol / Revolver / Magnum: bringing off-hand close stabilizes sway & recoil!
           const dHands = this._tmpWorld2.distanceTo(this._tmpWorld);
           if (dHands < 0.22) {
             twoHanded = true;
@@ -637,7 +639,7 @@ export class WebXrManager {
             oHand.mesh.ringMat.opacity = 0.35;
           }
         } else {
-          // 2-handed Shotgun / Rifle: gripping front half (forend) locks two-handed aim!
+          // 2-handed Shotgun / SMG / Rifle: gripping front half (forend) locks two-handed aim!
           const gunFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this._tmpQuat);
           const forendWorld = this._tmpWorld.clone().addScaledVector(gunFwd, 0.26);
           const dForend = this._tmpWorld2.distanceTo(forendWorld);
@@ -691,12 +693,10 @@ export class WebXrManager {
           if (!stillHolding) {
             this.holdingAmmoHand = null;
           } else {
-            // Attach ammo prop visually to off-hand!
             ah.ctrl.getWorldPosition(this._tmpWorld2);
             this._tmpLocal.copy(this._tmpWorld2);
             this.vrRig.worldToLocal(this._tmpLocal);
             this.chestAmmoProp.position.copy(this._tmpLocal);
-            // Bring ammo close to gun's chamber/cylinder -> LOAD!
             if (this._tmpWorld2.distanceTo(this._tmpWorld) < 0.22) {
               this.holdingAmmoHand = null;
               this.chestAmmoProp.visible = false;
@@ -706,7 +706,6 @@ export class WebXrManager {
             }
           }
         } else {
-          // Rest glowing ammo prop beside chest holster so off-hand can grab it
           const pouchX = chestX + Math.cos(yaw) * 0.14;
           const pouchZ = chestZ - Math.sin(yaw) * 0.14;
           this.chestAmmoProp.position.set(pouchX, chestY + 0.02, pouchZ);
@@ -728,9 +727,10 @@ export class WebXrManager {
         this.holdingAmmoHand = null;
       }
 
-      // Fire weapon with Trigger on gun-holding hand (only when not open for manual reload!)
+      // Fire weapon with Trigger (hold-to-fire for full-auto SMG, semi-auto click for others!)
       const fireTrig = (gGp?.buttons?.[0]?.value ?? 0) > 0.50;
-      if (justPressed(`OF_FIRE_${this.gunHand}`, fireTrig) && manualReloadState === 'idle') {
+      const fireEdge = justPressed(`OF_FIRE_${this.gunHand}`, fireTrig);
+      if ((wSpec.autoFire ? fireTrig : fireEdge) && manualReloadState === 'idle') {
         pulseHaptic(gGp, twoHanded ? 0.55 : 0.85, twoHanded ? 45 : 70);
         callbacks.onFire?.();
       }

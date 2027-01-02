@@ -151,23 +151,40 @@ export function generateRouteChoices(day, maxDays) {
   return picked.map((tpl, idx) => {
     const isFinal = day >= maxDays;
     const bMeta = BIOME_META[tpl.biome] || BIOME_META.mountain_pass;
+    const dayEnemyHint =
+      day >= 5
+        ? `${tpl.enemyHint}＋霧の奇形追跡者・重装兵`
+        : day >= 4
+          ? `${tpl.enemyHint}＋重装ジャガーノート`
+          : day >= 3
+            ? `${tpl.enemyHint}＋自律タレット`
+            : day >= 2
+              ? `${tpl.enemyHint}＋変異野犬`
+              : tpl.enemyHint;
+
     return {
       id: `day${day}_r${idx}`,
       name: isFinal && idx === 0 ? '最終関門・廃墟ベイエリア大通り' : tpl.name,
       subtitle:
         isFinal && idx === 0
-          ? '希望の港町・シンヨコハマへ続く最後の長距離ロード！大型廃墟からオイルと燃料をかき集めろ！'
+          ? '希望の港町・シンヨコハマへ続く最後の長距離ロード！大型廃墟からオイルと希少武器をかき集めろ！'
           : tpl.subtitle,
       biome: isFinal && idx === 0 ? 'ruined_city' : tpl.biome,
       biomeLabel: isFinal && idx === 0 ? BIOME_META.ruined_city.label : bMeta.label,
       offroadHint: isFinal && idx === 0 ? BIOME_META.ruined_city.offroadHint : bMeta.offroadHint,
       weather: tpl.weather,
       weatherLabel: tpl.weatherLabel,
-      enemyHint: tpl.enemyHint,
+      enemyHint: dayEnemyHint,
       enemyTypes:
-        day >= 3 && tpl.enemyTypes.length < 4
-          ? [...tpl.enemyTypes, day % 2 === 0 ? 'sentry' : 'raider']
-          : [...tpl.enemyTypes],
+        day >= 5
+          ? [...tpl.enemyTypes, 'heavy_raider', 'stalker']
+          : day >= 4
+            ? [...tpl.enemyTypes, 'heavy_raider']
+            : day >= 3
+              ? [...tpl.enemyTypes, 'sentry']
+              : day >= 2
+                ? [...tpl.enemyTypes, 'hound']
+                : [...tpl.enemyTypes],
       lootHint: tpl.lootHint,
       distance: baseDist + idx * 75,
       danger: tpl.danger,

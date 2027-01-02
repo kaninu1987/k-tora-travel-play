@@ -23,6 +23,8 @@ import { computeCompassInfo, FogOfWarMap } from './ui/fogMap.js';
 import { GamepadMenuNavigator } from './ui/gamepadMenuNav.js';
 import { GameUiOverlay } from './ui/uiOverlay.js';
 import { buildCarryableItemMesh, syncCargoBed3D } from './world/cargoBed3D.js';
+import { ENEMY_CATALOG, updateEnemyAnimation } from './world/enemyModels.js';
+import { updateHarukaAnimation } from './world/harukaModel.js';
 import {
   CinematicGradeShader,
   createProceduralEnvironment,
@@ -31,8 +33,11 @@ import {
 import { spawnRealtimeRoadsideEvent, triggerSurvivorAmbush } from './world/roadsideEvents.js';
 import { createSmokeSystem } from './world/sceneryProps.js';
 import {
+  AMMO_TYPES,
   buildAllWeaponViewmodels,
   createMultiShellCasingSystem,
+  pickAmmoLootKind,
+  rollMerchantWeaponStock,
   WEAPON_ORDER,
   WEAPON_SPECS,
 } from './world/weaponModels.js';
@@ -203,7 +208,7 @@ class KtoraTravelGame {
     this.adsActive = false;
     this.tracerTimer = 0;
     this.tracerLines = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
       const line = new THREE.Line(
         geo,
@@ -252,10 +257,11 @@ class KtoraTravelGame {
       hp: 100,
       maxHp: 100,
       weaponId: 'revolver',
-      mags: { revolver: 6, shotgun: 2, rifle: 5 },
+      mags: this.createDefaultMags(),
       ammo: 6,
       magSize: 6,
-      reserveAmmo: 30,
+      ammoPool: this.createDefaultAmmoPool(),
+      reserveAmmo: 24,
       reloading: 0,
       reloadDuration: 1.85,
       reloadStage: 'idle',
@@ -267,6 +273,10 @@ class KtoraTravelGame {
       boltTimer: 0,
       boltDuration: 0.72,
       boltEjected: false,
+      pumpTimer: 0,
+      pumpDuration: 0.44,
+      pumpEjected: false,
+      slideKick: 0,
       fireCooldown: 0,
       weaponRecoil: 0,
       recoilPitch: 0,
@@ -288,6 +298,7 @@ class KtoraTravelGame {
     this.prevGamepadShiftUp = false;
     this.prevGamepadShiftDown = false;
     this.pointerDragging = false;
+    this.mouseFireHeld = false;
     this.lastPointerX = 0;
     this.lastPointerY = 0;
     this.raycaster = new THREE.Raycaster();
@@ -297,6 +308,8 @@ class KtoraTravelGame {
     this.junk = 30;
     this.storyActive = false;
     this.merchantActive = false;
+    this.merchantStockDay = 0;
+    this.merchantWeaponStock = [];
     this.tips = new TipsArchive();
     this.tipsOpen = false;
     this.ctrlOpen = false;
@@ -757,7 +770,10 @@ class KtoraTravelGame {
         this.pointerDragging = true;
         this.lastPointerX = e.clientX;
         this.lastPointerY = e.clientY;
-        if (e.pointerType === 'mouse' && e.button === 0) this.fireWeapon();
+        if (e.pointerType === 'mouse' && e.button === 0) {
+          this.mouseFireHeld = true;
+          this.fireWeapon();
+        }
       }
     });
 
@@ -776,8 +792,48 @@ class KtoraTravelGame {
 
     window.addEventListener('pointerup', (e) => {
       this.pointerDragging = false;
+      if (e.button === 0) this.mouseFireHeld = false;
       if (e.button === 2) this.adsActive = false;
     });
+  }
+
+  createDefaultMags() {
+    const mags = {};
+    for (const id of WEAPON_ORDER) {
+      mags[id] = WEAPON_SPECS[id].magSize;
+    }
+    return mags;
+  }
+
+  createDefaultAmmoPool() {
+    return { pistol: 24, shotgun: 6, rifle: 0, magnum: 0 };
+  }
+
+  getActiveAmmoType(weaponId = this.combat?.weaponId) {
+    return WEAPON_SPECS[weaponId]?.ammoType || 'pistol';
+  }
+
+  getActiveReserveAmmo(weaponId = this.combat?.weaponId) {
+    const t = this.getActiveAmmoType(weaponId);
+    const val = this.combat?.ammoPool?.[t] ?? 0;
+    if (this.combat) this.combat.reserveAmmo = val;
+    return val;
+  }
+
+  setActiveReserveAmmo(val, weaponId = this.combat?.weaponId) {
+    const t = this.getActiveAmmoType(weaponId);
+    const clamped = Math.max(0, Math.round(val));
+    if (this.combat?.ammoPool) this.combat.ammoPool[t] = clamped;
+    if (this.combat) this.combat.reserveAmmo = clamped;
+    return clamped;
+  }
+
+  addAmmo(ammoType, amount) {
+    const t = AMMO_TYPES[ammoType] ? ammoType : 'pistol';
+    if (!this.combat.ammoPool) this.combat.ammoPool = this.createDefaultAmmoPool();
+    this.combat.ammoPool[t] = Math.max(0, (this.combat.ammoPool[t] ?? 0) + amount);
+    this.getActiveReserveAmmo();
+    return this.combat.ammoPool[t];
   }
 
   clearStage() {
@@ -870,19 +926,25 @@ class KtoraTravelGame {
     this.combat.maxHp = 100;
     this.combat.hp = 100;
     this.combat.weaponId = 'revolver';
-    this.combat.mags = { revolver: 6, shotgun: 2, rifle: 5 };
+    this.combat.mags = this.createDefaultMags();
     this.combat.magSize = WEAPON_SPECS.revolver.magSize;
     this.combat.ammo = this.combat.magSize;
-    this.combat.reserveAmmo = 36;
+    this.combat.ammoPool = this.createDefaultAmmoPool();
+    this.combat.reserveAmmo = this.combat.ammoPool.pistol;
     this.combat.reloading = 0;
     this.combat.reloadDuration = WEAPON_SPECS.revolver.reloadDuration;
     this.combat.reloadStage = 'idle';
     this.combat.manualReloadState = 'idle';
     this.combat.boltTimer = 0;
     this.combat.boltEjected = false;
+    this.combat.pumpTimer = 0;
+    this.combat.pumpEjected = false;
+    this.combat.slideKick = 0;
     this.combat.bloom = 0;
     this.combat.recoilPitch = 0;
     this.combat.recoilYaw = 0;
+    this.merchantStockDay = 0;
+    this.merchantWeaponStock = [];
     this.weaponView?.setActive('revolver');
     this.syncWeaponVisuals();
     this.tutorial = { step: 0, completed: skipTutorial, stalls: 0, coneHits: 0, hillStopZ: -278, hillBitePraised: false };
@@ -930,6 +992,8 @@ class KtoraTravelGame {
     this.bond = Math.max(0, Number(s.bond) || 0);
     this.junk = Number.isFinite(s.junk) ? s.junk : 30;
     this.merchantActive = false;
+    this.merchantStockDay = 0;
+    this.merchantWeaponStock = [];
     this.faults = Array.isArray(s.faults) ? s.faults : rollStarterFaults();
     this.ui.setBondUi(this.bond);
     this.difficulty = s.difficulty && DIFFICULTY_PRESETS[s.difficulty] ? s.difficulty : 'normal';
@@ -953,21 +1017,36 @@ class KtoraTravelGame {
     this.vehicle.hull = Number.isFinite(s.hull) ? Math.min(this.vehicle.maxHull, s.hull) : this.vehicle.maxHull;
     this.combat.hp = Number.isFinite(s.hp) ? s.hp : 100;
     const savedWeapon = s.weaponId && WEAPON_SPECS[s.weaponId] ? s.weaponId : 'revolver';
-    this.combat.mags = {
-      revolver: Number.isFinite(s.mags?.revolver) ? s.mags.revolver : 6,
-      shotgun: Number.isFinite(s.mags?.shotgun) ? s.mags.shotgun : 2,
-      rifle: Number.isFinite(s.mags?.rifle) ? s.mags.rifle : 5,
-    };
+    const defMags = this.createDefaultMags();
+    if (s.mags && typeof s.mags === 'object') {
+      for (const id of WEAPON_ORDER) {
+        if (Number.isFinite(s.mags[id])) defMags[id] = s.mags[id];
+      }
+    }
+    this.combat.mags = defMags;
     this.combat.weaponId = savedWeapon;
     this.combat.magSize = WEAPON_SPECS[savedWeapon].magSize;
     this.combat.reloadDuration = WEAPON_SPECS[savedWeapon].reloadDuration;
     this.combat.ammo = Number.isFinite(s.ammo) ? Math.min(this.combat.magSize, s.ammo) : this.combat.mags[savedWeapon];
     this.combat.mags[savedWeapon] = this.combat.ammo;
-    this.combat.reserveAmmo = Number.isFinite(s.reserveAmmo) ? s.reserveAmmo : 36;
+    if (s.ammoPool && typeof s.ammoPool === 'object') {
+      this.combat.ammoPool = {
+        pistol: Math.max(0, Number(s.ammoPool.pistol) || 0),
+        shotgun: Math.max(0, Number(s.ammoPool.shotgun) || 0),
+        rifle: Math.max(0, Number(s.ammoPool.rifle) || 0),
+        magnum: Math.max(0, Number(s.ammoPool.magnum) || 0),
+      };
+    } else {
+      const legacy = Number.isFinite(s.reserveAmmo) ? s.reserveAmmo : 24;
+      this.combat.ammoPool = { pistol: legacy, shotgun: 8, rifle: 6, magnum: 0 };
+    }
+    this.getActiveReserveAmmo();
     this.combat.reloading = 0;
     this.combat.reloadStage = 'idle';
     this.combat.manualReloadState = 'idle';
     this.combat.boltTimer = 0;
+    this.combat.pumpTimer = 0;
+    this.combat.slideKick = 0;
     this.weaponView?.setActive(savedWeapon);
     this.syncWeaponVisuals();
     this.tutorial.completed = Boolean(s.tutorialCompleted);
@@ -979,7 +1058,7 @@ class KtoraTravelGame {
   buildSaveSnapshot() {
     this.combat.mags[this.combat.weaponId] = this.combat.ammo;
     return {
-      schemaVersion: 6,
+      schemaVersion: 7,
       tutorialCompleted: this.tutorial.completed,
       transmissionMode: this.transmissionMode,
       difficulty: this.difficulty,
@@ -996,7 +1075,8 @@ class KtoraTravelGame {
       weaponId: this.combat.weaponId,
       mags: { ...this.combat.mags },
       ammo: this.combat.ammo,
-      reserveAmmo: this.combat.reserveAmmo,
+      ammoPool: { ...this.combat.ammoPool },
+      reserveAmmo: this.getActiveReserveAmmo(),
       upgrades: { ...this.inventory.upgrades },
       items: this.inventory.items.map((i) => ({ ...i })),
     };
@@ -1510,6 +1590,10 @@ class KtoraTravelGame {
     this.keys.clear();
     this.analogPedals = { clutch: null, brake: null, gas: null };
     this.audio.play('ui');
+    if (this.merchantStockDay !== this.day || !this.merchantWeaponStock.length) {
+      this.merchantStockDay = this.day;
+      this.merchantWeaponStock = rollMerchantWeaponStock(this.day);
+    }
     this.ui.updateScreenVisibility(this.screen, this.phase, false, false, false, true, false, false, false);
 
     const refresh = () => {
@@ -1527,6 +1611,16 @@ class KtoraTravelGame {
               this.audio.play('cheer');
               this.devLog.log('REPAIR', `行商人で故障修理: ${formatFaultLabel(removed)}`, 'ok');
             }
+          } else if (offer.isWeaponOffer && offer.weaponId) {
+            const wKind = `wpn_${offer.weaponId}`;
+            this.inventory.addItemAutoFit(wKind);
+            this.merchantWeaponStock = this.merchantWeaponStock.filter((id) => id !== offer.weaponId);
+            this.audio.play('cheer');
+            this.devLog.log('SHOP', `行商人から武器購入: ${WEAPON_SPECS[offer.weaponId]?.name || offer.weaponId} (-${offer.price}鉄クズ)`, 'ok');
+          } else if (offer.id.startsWith('ammo_buy_') && offer.ammoType) {
+            const nextVal = this.addAmmo(offer.ammoType, offer.ammoAmount || 12);
+            this.audio.play('loot');
+            this.devLog.log('SHOP', `弾薬購入(${offer.ammoType}): +${offer.ammoAmount} -> 計${nextVal}`, 'ok');
           } else if (offer.id === 'svc_fuel') {
             this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 45);
             this.audio.play('loot');
@@ -1537,7 +1631,7 @@ class KtoraTravelGame {
             this.vehicle.hull = Math.min(this.vehicle.maxHull, this.vehicle.hull + 45);
             this.audio.play('loot');
           } else if (offer.id === 'item_ammo') {
-            this.combat.reserveAmmo += 18;
+            this.addAmmo('pistol', 24);
             this.audio.play('loot');
           } else if (offer.id.startsWith('item_')) {
             this.inventory.addItemAutoFit(offer.id.replace('item_', ''));
@@ -1553,7 +1647,9 @@ class KtoraTravelGame {
           this.syncCargo3D();
           refresh();
         },
-        this.faults
+        this.faults,
+        this.merchantWeaponStock,
+        this.day
       );
     };
     refresh();
@@ -1602,7 +1698,6 @@ class KtoraTravelGame {
         this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 45);
         this.score += 100;
         this.audio.play('loot');
-        // Noise attracts mutants -> transition to FPS defense!
         this.vehicle.speed = 0;
         this.vehicle.handbrake = true;
         if (this.stage) spawnEncounterActors(this.stage, this.templates, 'boar_herd', this.vehicle.z, this.day, 'combat');
@@ -1648,7 +1743,7 @@ class KtoraTravelGame {
         return;
       }
       if (choice === 'ram') {
-        this.combat.reserveAmmo = Math.max(0, this.combat.reserveAmmo - 8);
+        this.setActiveReserveAmmo(this.getActiveReserveAmmo() - 8);
         this.vehicle.hull = Math.min(this.vehicle.maxHull, this.vehicle.hull + 45);
         this.combat.hp = Math.min(this.combat.maxHp, this.combat.hp + 30);
         this.score += 90;
@@ -1963,6 +2058,7 @@ class KtoraTravelGame {
   useInventoryItem(itemId) {
     const item = this.inventory.items.find((i) => i.id === itemId);
     if (!item) return;
+    const tpl = ITEM_CATALOG[item.kind];
     if (item.kind === 'fuel') {
       this.vehicle.fuel = Math.min(100, this.vehicle.fuel + 38);
       this.inventory.removeItem(itemId);
@@ -1975,11 +2071,14 @@ class KtoraTravelGame {
       this.audio.play('loot');
       this.devLog.log('ITEM', `エンジンオイル補充 -> オイル ${Math.round(this.vehicle.oil)}%`, 'ok');
       this.speakHaruka('エンジンオイルを補充したよ！焼き付きの心配がなくなったね！', { mood: 'happy', displaySec: 3.5 });
-    } else if (item.kind === 'ammo') {
-      this.combat.reserveAmmo += 18;
+    } else if (tpl?.isAmmo) {
+      const aType = tpl.ammoType || 'pistol';
+      const amt = tpl.ammoAmount || 12;
+      const total = this.addAmmo(aType, amt);
       this.inventory.removeItem(itemId);
       this.audio.play('loot');
-      this.devLog.log('ITEM', `弾薬箱使用 -> 予備弾 ${this.combat.reserveAmmo}`, 'ok');
+      const aMeta = AMMO_TYPES[aType] || AMMO_TYPES.pistol;
+      this.devLog.log('ITEM', `${aMeta.name}使用 (+${amt}) -> 予備 ${total}`, 'ok');
     } else if (item.kind === 'repair') {
       this.vehicle.hull = Math.min(this.vehicle.maxHull, this.vehicle.hull + 40);
       this.inventory.removeItem(itemId);
@@ -2024,7 +2123,6 @@ class KtoraTravelGame {
     const newWeaponId = tpl.weaponId;
     if (oldWeaponId === newWeaponId) return;
 
-    // Remove chosen firearm from cargo bed, equip it, and stow old weapon back into cargo bed!
     this.inventory.removeItem(itemId);
     this.selectWeapon(newWeaponId);
     const oldKind = `wpn_${oldWeaponId}`;
@@ -2037,7 +2135,7 @@ class KtoraTravelGame {
     const oldName = WEAPON_SPECS[oldWeaponId]?.name || oldWeaponId;
     this.devLog.log('COMBAT', `荷台で武器入替: ${oldName} → ${newName}`, 'ok');
     if (this.inventoryOpen) {
-      this.ui.renderInventory(this.inventory, this.vehicle, this.combat);
+      this.ui.renderInventory(this.inventory, this.vehicle, this.combat, this.faults);
     }
   }
 
@@ -2045,13 +2143,15 @@ class KtoraTravelGame {
     if (!WEAPON_SPECS[id]) return;
     const c = this.combat;
     if (c.weaponId === id) return;
-    // Save current chamber/mag ammo before switching
     c.mags[c.weaponId] = c.ammo;
     c.reloading = 0;
     c.reloadStage = 'idle';
     c.manualReloadState = 'idle';
     c.boltTimer = 0;
     c.boltEjected = false;
+    c.pumpTimer = 0;
+    c.pumpEjected = false;
+    c.slideKick = 0;
     c.fireCooldown = 0.22;
     c.bloom = 0;
     this.adsActive = false;
@@ -2060,38 +2160,43 @@ class KtoraTravelGame {
     c.weaponId = id;
     c.magSize = spec.magSize;
     c.reloadDuration = spec.reloadDuration;
-    c.boltDuration = spec.boltDuration;
+    c.boltDuration = spec.boltDuration || 0;
+    c.pumpDuration = spec.pumpDuration || 0;
     c.ammo = Math.min(spec.magSize, c.mags[id] ?? spec.magSize);
+    this.getActiveReserveAmmo(id);
 
-    // Reset mechanical parts on previous/new models
     this.weaponView?.setActive(id);
     if (this.weaponView?.models) {
-      const sg = this.weaponView.models.shotgun;
-      if (sg?.barrelBreakPivot) sg.barrelBreakPivot.rotation.x = 0;
-      if (sg?.topLever) sg.topLever.rotation.y = 0;
-      const rf = this.weaponView.models.rifle;
-      if (rf?.boltGroup) {
-        rf.boltGroup.rotation.z = 0;
-        rf.boltGroup.position.z = 0.01;
+      for (const mdl of Object.values(this.weaponView.models)) {
+        if (mdl.barrelBreakPivot) mdl.barrelBreakPivot.rotation.x = 0;
+        if (mdl.topLever) mdl.topLever.rotation.y = 0;
+        if (mdl.boltGroup) {
+          mdl.boltGroup.rotation.z = 0;
+          mdl.boltGroup.position.z = 0.01;
+        }
+        if (mdl.clipGroup) mdl.clipGroup.visible = false;
+        if (mdl.cylinderPivot) mdl.cylinderPivot.rotation.z = 0;
+        if (mdl.pumpGroup && mdl.pumpBaseZ !== undefined) mdl.pumpGroup.position.z = mdl.pumpBaseZ;
+        if (mdl.slideGroup && mdl.slideBaseZ !== undefined) mdl.slideGroup.position.z = mdl.slideBaseZ;
+        if (mdl.magGroup && mdl.magBasePos) mdl.magGroup.position.copy(mdl.magBasePos);
       }
-      if (rf?.clipGroup) rf.clipGroup.visible = false;
-      const rv = this.weaponView.models.revolver;
-      if (rv?.cylinderPivot) rv.cylinderPivot.rotation.z = 0;
     }
     this.syncWeaponVisuals(false);
     this.audio.play('ui', 0.85);
-    this.devLog.log('COMBAT', `装備武器: ${spec.name} (${c.ammo}/${c.magSize})`, 'info');
+    this.devLog.log('COMBAT', `装備武器: ${spec.name} (${c.ammo}/${c.magSize}, 予備=${c.reserveAmmo})`, 'info');
   }
 
   syncWeaponVisuals(ejected = false) {
     if (!this.weaponView?.models) return;
-    const rev = this.weaponView.models.revolver;
-    if (rev?.chamberRounds) {
-      const revAmmo = this.combat.weaponId === 'revolver' ? this.combat.ammo : (this.combat.mags.revolver ?? 6);
-      for (let i = 0; i < rev.chamberRounds.length; i++) {
-        const live = i < revAmmo;
-        rev.chamberRounds[i].visible = !ejected || live;
-        rev.chamberRounds[i].material.color.copy(live ? rev.brassColor : rev.spentColor);
+    for (const cylId of ['revolver', 'magnum_44']) {
+      const rev = this.weaponView.models[cylId];
+      if (rev?.chamberRounds) {
+        const revAmmo = this.combat.weaponId === cylId ? this.combat.ammo : (this.combat.mags[cylId] ?? 6);
+        for (let i = 0; i < rev.chamberRounds.length; i++) {
+          const live = i < revAmmo;
+          rev.chamberRounds[i].visible = !ejected || live;
+          rev.chamberRounds[i].material.color.copy(live ? rev.brassColor : rev.spentColor);
+        }
       }
     }
     const sg = this.weaponView.models.shotgun;
@@ -2110,7 +2215,8 @@ class KtoraTravelGame {
 
   startReload() {
     const c = this.combat;
-    if (c.reloading > 0 || c.boltTimer > 0 || c.manualReloadState !== 'idle' || c.ammo >= c.magSize || c.reserveAmmo <= 0) return;
+    const reserve = this.getActiveReserveAmmo();
+    if (c.reloading > 0 || c.boltTimer > 0 || c.pumpTimer > 0 || c.manualReloadState !== 'idle' || c.ammo >= c.magSize || reserve <= 0) return;
     const spec = WEAPON_SPECS[c.weaponId] || WEAPON_SPECS.revolver;
     c.reloadDuration = spec.reloadDuration;
     c.reloading = spec.reloadDuration;
@@ -2121,21 +2227,23 @@ class KtoraTravelGame {
     c.reloadClosed = false;
     this.adsActive = false;
 
-    if (c.weaponId === 'shotgun') {
-      this.audio.playShotgunAction('open');
-    } else if (c.weaponId === 'rifle') {
-      this.audio.playBoltAction('open');
-    } else {
-      this.audio.playRevolverAction('open');
-    }
-    this.devLog.log('COMBAT', `${spec.name} リロード開始 (空薬莢 ${c.reloadSpentCount}発, 予備弾=${c.reserveAmmo})`, 'info');
+    const rs = spec.reloadStyle || 'cylinder';
+    if (rs === 'break') this.audio.playShotgunAction('open');
+    else if (rs === 'bolt') this.audio.playBoltAction('open');
+    else if (rs === 'mag') this.audio.playMagAction('eject');
+    else if (rs === 'pump') this.audio.playShotgunAction('load');
+    else this.audio.playRevolverAction('open');
+
+    this.devLog.log('COMBAT', `${spec.name} リロード開始 (${AMMO_TYPES[spec.ammoType]?.shortName}, 予備=${reserve})`, 'info');
   }
 
-  /** VR Manual Reload Step 1 (B/Y): Open cylinder / break barrel / pull bolt back & eject spent casings! */
+  /** VR Manual Reload Step 1 (B/Y): Open cylinder / break barrel / pull bolt / drop mag! */
   manualReloadOpen() {
     const c = this.combat;
-    if (c.manualReloadState !== 'idle' || c.reloading > 0 || c.boltTimer > 0 || c.ammo >= c.magSize || c.reserveAmmo <= 0) return;
+    const reserve = this.getActiveReserveAmmo();
+    if (c.manualReloadState !== 'idle' || c.reloading > 0 || c.boltTimer > 0 || c.pumpTimer > 0 || c.ammo >= c.magSize || reserve <= 0) return;
     const spec = WEAPON_SPECS[c.weaponId] || WEAPON_SPECS.revolver;
+    const activeModel = this.weaponView.getActive();
     c.manualReloadState = 'need_ammo';
     c.reloadSpentCount = Math.max(1, c.magSize - c.ammo);
     this.syncWeaponVisuals(true);
@@ -2144,20 +2252,25 @@ class KtoraTravelGame {
     const gunQuat = this.weaponView.group.getWorldQuaternion(new THREE.Quaternion());
     const ejWorld = new THREE.Vector3();
 
-    if (c.weaponId === 'shotgun') {
+    const rs = spec.reloadStyle || 'cylinder';
+    if (rs === 'break') {
       this.audio.playShotgunAction('open');
       this.audio.playShotgunAction('eject', c.reloadSpentCount);
-      this.weaponView.models.shotgun.ejectPoint.getWorldPosition(ejWorld);
+      activeModel.ejectPoint.getWorldPosition(ejWorld);
       this.shellCasings.eject(ejWorld, gunQuat, c.reloadSpentCount, 'shotgun');
-    } else if (c.weaponId === 'rifle') {
+    } else if (rs === 'bolt') {
       this.audio.playBoltAction('open');
-      this.weaponView.models.rifle.ejectPoint.getWorldPosition(ejWorld);
+      activeModel.ejectPoint.getWorldPosition(ejWorld);
       this.shellCasings.eject(ejWorld, gunQuat, 1, 'rifle');
+    } else if (rs === 'mag') {
+      this.audio.playMagAction('eject');
+    } else if (rs === 'pump') {
+      this.audio.playPumpAction();
     } else {
       this.audio.playRevolverAction('open');
       this.audio.playRevolverAction('eject', c.reloadSpentCount);
-      this.weaponView.models.revolver.cylinderMesh.getWorldPosition(ejWorld);
-      this.shellCasings.eject(ejWorld, gunQuat, c.reloadSpentCount, 'brass');
+      activeModel.cylinderMesh.getWorldPosition(ejWorld);
+      this.shellCasings.eject(ejWorld, gunQuat, c.reloadSpentCount, spec.casingKind || 'brass');
     }
     this.devLog.log('COMBAT', `[VR手動] ${spec.name} 開放・排莢 → 胸ポーチから弾を掴んで装填！`, 'info');
   }
@@ -2167,40 +2280,51 @@ class KtoraTravelGame {
     const c = this.combat;
     if (c.manualReloadState !== 'need_ammo') return;
     const spec = WEAPON_SPECS[c.weaponId] || WEAPON_SPECS.revolver;
+    const activeModel = this.weaponView.getActive();
     c.manualReloadState = 'need_close';
 
-    if (c.weaponId === 'shotgun') {
+    const rs = spec.reloadStyle || 'cylinder';
+    if (rs === 'break' || rs === 'pump') {
       this.audio.playShotgunAction('load');
-      for (const sh of this.weaponView.models.shotgun.shells) sh.visible = true;
-    } else if (c.weaponId === 'rifle') {
+      if (activeModel.shells) {
+        for (const sh of activeModel.shells) sh.visible = true;
+      }
+    } else if (rs === 'bolt') {
       this.audio.playBoltAction('load');
+    } else if (rs === 'mag') {
+      this.audio.playMagAction('insert');
     } else {
       this.audio.playRevolverAction('load');
-      const rev = this.weaponView.models.revolver;
-      for (const rm of rev.chamberRounds) {
-        rm.visible = true;
-        rm.material.color.copy(rev.brassColor);
+      if (activeModel.chamberRounds) {
+        for (const rm of activeModel.chamberRounds) {
+          rm.visible = true;
+          rm.material.color.copy(activeModel.brassColor);
+        }
       }
       c.cylinderTargetAngle += Math.PI * 0.66;
     }
     this.devLog.log('COMBAT', `[VR手動] ${spec.name} 装填完了 → もう一度 B/Y で閉鎖！`, 'ok');
   }
 
-  /** VR Manual Reload Step 3 (B/Y again): Close cylinder / snap barrels / lock bolt -> ready to fire! */
+  /** VR Manual Reload Step 3 (B/Y again): Close cylinder / snap barrels / lock bolt / rack slide! */
   manualReloadClose() {
     const c = this.combat;
     if (c.manualReloadState !== 'need_close') return;
     const spec = WEAPON_SPECS[c.weaponId] || WEAPON_SPECS.revolver;
     c.manualReloadState = 'idle';
 
-    if (c.weaponId === 'shotgun') this.audio.playShotgunAction('close');
-    else if (c.weaponId === 'rifle') this.audio.playBoltAction('close');
+    const rs = spec.reloadStyle || 'cylinder';
+    if (rs === 'break') this.audio.playShotgunAction('close');
+    else if (rs === 'bolt') this.audio.playBoltAction('close');
+    else if (rs === 'pump') this.audio.playPumpAction();
+    else if (rs === 'mag') this.audio.playMagAction('rack');
     else this.audio.playRevolverAction('close');
 
-    const take = Math.min(c.magSize - c.ammo, c.reserveAmmo);
+    const reserve = this.getActiveReserveAmmo();
+    const take = Math.min(c.magSize - c.ammo, reserve);
     c.ammo += take;
     c.mags[c.weaponId] = c.ammo;
-    c.reserveAmmo -= take;
+    this.setActiveReserveAmmo(reserve - take);
     this.syncWeaponVisuals(false);
     this.devLog.log('COMBAT', `[VR手動] ${spec.name} 閉鎖・リロード完了 (${c.ammo}/${c.magSize})`, 'ok');
   }
@@ -2208,32 +2332,37 @@ class KtoraTravelGame {
   fireWeapon(vrMode = false, vrTwoHanded = false) {
     if (this.phase !== 'onfoot' || this.inventoryOpen || this.carryingItem) return;
     const c = this.combat;
-    if (c.fireCooldown > 0 || c.reloading > 0 || c.boltTimer > 0 || c.manualReloadState !== 'idle') return;
+    if (c.fireCooldown > 0 || c.reloading > 0 || c.boltTimer > 0 || c.pumpTimer > 0 || c.manualReloadState !== 'idle') return;
+    const reserve = this.getActiveReserveAmmo();
     if (c.ammo <= 0) {
-      if (!vrMode || this.vrPrefs.reloadStyle !== 'manual') {
+      if (reserve > 0 && (!vrMode || this.vrPrefs.reloadStyle !== 'manual')) {
         this.startReload();
       } else {
-        this.audio.play('ui', 0.55); // dry click in VR manual mode!
+        this.audio.play('ui', 0.55); // dry empty click!
       }
       return;
     }
 
     const spec = WEAPON_SPECS[c.weaponId] || WEAPON_SPECS.revolver;
     const activeModel = this.weaponView.getActive();
+    const isShotgun = c.weaponId === 'shotgun' || c.weaponId === 'pump_shotgun';
 
     c.ammo--;
     c.mags[c.weaponId] = c.ammo;
     c.fireCooldown = spec.fireCooldown;
     c.weaponRecoil = vrTwoHanded ? 0.48 : 1.0;
     c.hammerCock = 1.0;
-    if (c.weaponId === 'revolver') c.cylinderTargetAngle += Math.PI / 3;
-    c.smokeWispTimer = c.weaponId === 'shotgun' ? 2.4 : 1.7;
+    if (spec.reloadStyle === 'cylinder') c.cylinderTargetAngle += Math.PI / 3;
+    if (spec.reloadStyle === 'mag') c.slideKick = 1.0;
+    c.smokeWispTimer = isShotgun || c.weaponId === 'magnum_44' ? 2.4 : 1.6;
     this.syncWeaponVisuals(false);
 
     this.audio.playWeaponFire(c.weaponId);
     activeModel.muzzleFlash.material.opacity = 0.96;
     activeModel.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
-    if (activeModel.muzzleLight) activeModel.muzzleLight.intensity = c.weaponId === 'shotgun' ? 6.2 : 4.6;
+    if (activeModel.muzzleLight) {
+      activeModel.muzzleLight.intensity = isShotgun || c.weaponId === 'magnum_44' ? 6.4 : 4.6;
+    }
 
     // 1. Update camera & weapon world matrices FIRST so ADS & VR physical muzzle position is 100% exact!
     this.camera.updateMatrixWorld(true);
@@ -2245,13 +2374,21 @@ class KtoraTravelGame {
     const gunWorldRight = new THREE.Vector3(1, 0, 0).applyQuaternion(gunWorldQuat).normalize();
     const gunWorldUp = new THREE.Vector3(0, 1, 0).applyQuaternion(gunWorldQuat).normalize();
 
-    // 2. Dynamic recoil bloom spread & multi-pellet raycasting (VR two-handed stabilization cuts spread!)
+    // Semi-auto & SMG eject crisp brass casings immediately on shot!
+    if (spec.reloadStyle === 'mag' && activeModel.ejectPoint) {
+      const ejWorld = new THREE.Vector3();
+      activeModel.ejectPoint.getWorldPosition(ejWorld);
+      this.shellCasings.eject(ejWorld, vrMode ? gunWorldQuat : this.camera.quaternion, 1, spec.casingKind || 'pistol');
+    }
+
+    // 2. Dynamic recoil bloom spread & multi-pellet hit detection with armor mitigation & armor-piercing!
     const baseSpread = vrMode
       ? (vrTwoHanded ? spec.adsSpread * 1.15 : spec.hipSpread * 0.92)
       : (this.adsActive ? spec.adsSpread : spec.hipSpread);
     const spread = baseSpread + c.bloom;
     const baseDmg = this.inventory.hasRifleMod() ? spec.modDmg : spec.baseDmg;
     const pelletCount = spec.pellets || 1;
+    const maxRange = spec.range || 58;
     const hitAccumulator = new Map();
     let anyHit = false;
     let anyHeadshot = false;
@@ -2273,28 +2410,29 @@ class KtoraTravelGame {
       if (!firstFwd) firstFwd = this.raycaster.ray.direction.clone();
 
       const rayOrigin = this.raycaster.ray.origin;
-      let impactPoint = rayOrigin.clone().addScaledVector(this.raycaster.ray.direction, c.weaponId === 'shotgun' ? 30 : 58);
+      let impactPoint = rayOrigin.clone().addScaledVector(this.raycaster.ray.direction, maxRange);
       if (this.stage) {
         let best = null;
-        let bestDist = c.weaponId === 'shotgun' ? 32 : 64;
+        let bestDist = maxRange + 4;
         let isHeadshot = false;
         const ray = this.raycaster.ray;
         for (const e of this.stage.enemies) {
           if (!e.alive) continue;
-          const bodyH = e.kind === 'boar' ? 0.65 : 0.95;
-          const headH = e.kind === 'boar' ? 0.85 : 1.48;
-          const center = new THREE.Vector3(e.mesh.position.x, e.mesh.position.y + bodyH, e.mesh.position.z);
-          const head = new THREE.Vector3(e.mesh.position.x, e.mesh.position.y + headH, e.mesh.position.z);
+          const headY = e.headY ?? (e.isBeast ? 0.62 : 1.42);
+          const bodyY = e.isBeast ? 0.48 : e.kind === 'stalker' ? 1.15 : e.kind === 'heavy_raider' ? 1.05 : 0.92;
+          const center = new THREE.Vector3(e.mesh.position.x, e.mesh.position.y + bodyY, e.mesh.position.z);
+          const head = new THREE.Vector3(e.mesh.position.x, e.mesh.position.y + headY, e.mesh.position.z);
           const distToHead = ray.distanceToPoint(head);
           const distToBody = ray.distanceToPoint(center);
           const distFromOrig = center.distanceTo(rayOrigin);
-          const hitRad = e.kind === 'boar' ? 1.05 : 0.88;
-          if ((distToHead < 0.44 || distToBody < hitRad) && distFromOrig < bestDist) {
+          const hitRad = e.kind === 'heavy_raider' ? 0.96 : e.kind === 'boar' ? 0.98 : e.kind === 'hound' ? 0.78 : 0.84;
+          const headRad = e.kind === 'heavy_raider' ? 0.38 : 0.44;
+          if ((distToHead < headRad || distToBody < hitRad) && distFromOrig < bestDist) {
             const toTarget = center.clone().sub(rayOrigin).normalize();
             if (toTarget.dot(ray.direction) > 0.78) {
               bestDist = distFromOrig;
               best = e;
-              isHeadshot = distToHead < 0.44;
+              isHeadshot = distToHead < headRad;
               impactPoint = isHeadshot ? head : center;
             }
           }
@@ -2302,7 +2440,9 @@ class KtoraTravelGame {
         if (best) {
           anyHit = true;
           if (isHeadshot) anyHeadshot = true;
-          const dmg = isHeadshot ? Math.round(baseDmg * spec.hsMult) : baseDmg;
+          // Heavy armor reduces non-headshot body hits unless pierced by high-rarity AP firearm!
+          const effArmor = isHeadshot ? 1.0 : Math.min(1.0, (best.armorMult ?? 1.0) * (spec.armorPierce ?? 1.0));
+          const dmg = Math.max(1, Math.round((isHeadshot ? baseDmg * spec.hsMult : baseDmg) * effArmor));
           const prev = hitAccumulator.get(best) || { dmg: 0, hs: false, pt: impactPoint };
           prev.dmg += dmg;
           prev.hs = prev.hs || isHeadshot;
@@ -2313,7 +2453,7 @@ class KtoraTravelGame {
 
       if (this.tracerLines[p]) {
         this.tracerLines[p].geometry.setFromPoints([muzzleWorld, impactPoint]);
-        this.tracerLines[p].material.opacity = c.weaponId === 'shotgun' ? 0.78 : 0.94;
+        this.tracerLines[p].material.opacity = isShotgun ? 0.78 : 0.94;
       }
     }
     for (let p = pelletCount; p < this.tracerLines.length; p++) {
@@ -2321,45 +2461,54 @@ class KtoraTravelGame {
     }
     this.tracerTimer = 0.085;
 
-    // 3. Spawn billowing gunsmoke (硝煙) right at the exact 3D barrel muzzle tip!
+    // 3. Spawn billowing gunsmoke (硝煙) right at exact 3D barrel muzzle tip!
     const barrelFwd = firstFwd || new THREE.Vector3(0, 0, -1);
     const smokeCount = spec.smokeCount || 4;
     for (let i = 0; i < smokeCount; i++) {
       const p = muzzleWorld.clone().addScaledVector(barrelFwd, 0.05 + i * 0.075);
       this.smoke.spawn(
-        p.x + (Math.random() - 0.5) * (c.weaponId === 'shotgun' ? 0.14 : 0.05),
-        p.y + (Math.random() - 0.5) * (c.weaponId === 'shotgun' ? 0.10 : 0.04),
-        p.z + (Math.random() - 0.5) * (c.weaponId === 'shotgun' ? 0.14 : 0.05),
+        p.x + (Math.random() - 0.5) * (isShotgun ? 0.14 : 0.05),
+        p.y + (Math.random() - 0.5) * (isShotgun ? 0.10 : 0.04),
+        p.z + (Math.random() - 0.5) * (isShotgun ? 0.14 : 0.05),
         i < 2 ? '#e2e8f0' : '#94a3b8',
-        (c.weaponId === 'shotgun' ? 0.52 : 0.36) + i * 0.12,
+        (isShotgun ? 0.52 : 0.36) + i * 0.12,
         0.35 + i * 0.11,
         0.52 + i * 0.14
       );
     }
 
-    // 4. Resolve accumulated damage & kills across hit enemies
+    // 4. Resolve accumulated damage, hit-flinch, and dramatic dying collapse + scrap/ammo drops!
     if (anyHit && this.stage) {
       c.hitMarker = anyHeadshot ? 0.28 : 0.18;
       this.audio.play('hit', anyHeadshot ? 1.35 : 1.0);
       for (const [best, info] of hitAccumulator.entries()) {
         best.hp -= info.dmg;
-        best.hitFlash = info.hs ? 0.36 : 0.22;
+        best.hitFlash = info.hs ? 0.95 : 0.65;
+        best.flinchTimer = 1.0;
         this.smoke.spawn(info.pt.x, info.pt.y, info.pt.z, info.hs ? '#facc15' : '#f87171', 0.48, 0.32, 0.65);
         const aliveAfter = this.stage.enemies.filter((x) => x.alive && (x !== best || best.hp > 0)).length;
         this.devLog.log(
           'COMBAT',
-          `${spec.name}命中(${info.hs ? 'HS' : '胴'}): ${best.kind}#${best.id} -${info.dmg} (残HP=${Math.max(0, Math.round(best.hp))}, 残存敵=${aliveAfter})`,
+          `${spec.name}命中(${info.hs ? 'HS' : '胴'}): ${best.name || best.kind}#${best.id} -${info.dmg} (残HP=${Math.max(0, Math.round(best.hp))}, 残存敵=${aliveAfter})`,
           'ok'
         );
         if (best.hp <= 0) {
           best.alive = false;
-          best.mesh.visible = false;
+          best.dyingTimer = 0; // Triggers articulated collapse animation in updateEnemyAnimation!
           this.score += info.hs ? 170 : 120;
-          this.inventory.addItemAutoFit(best.kind === 'sentry' ? 'engine_part' : 'ammo');
+          const scrapGain = best.scrapReward || 10;
+          this.junk += scrapGain;
+          const dropKind =
+            best.kind === 'sentry'
+              ? 'engine_part'
+              : best.kind === 'heavy_raider'
+                ? 'scrap'
+                : pickAmmoLootKind(this.day, c.weaponId);
+          this.inventory.addItemAutoFit(dropKind);
           this.syncCargo3D();
           this.audio.play('loot');
           if (info.hs) {
-            this.speakHaruka('ナイス・ヘッドショット！！一撃で仕留めたね！', {
+            this.speakHaruka(`ナイス・ヘッドショット！！${best.name || '敵'}を仕留めたよ（鉄クズ+${scrapGain}）！`, {
               mood: 'happy',
               category: 'crit_kill',
               cooldownSec: 12,
@@ -2374,7 +2523,7 @@ class KtoraTravelGame {
       this.devLog.log('COMBAT', `${spec.name}射撃(外れ): 残弾 ${c.ammo}/${c.magSize} (${vrMode ? (vrTwoHanded ? 'VR両手' : 'VR片手') : `ADS=${this.adsActive}`})`, 'info');
     }
 
-    // 5. Apply per-weapon authentic recoil kick + recovery spring + bloom (VR two-handed reduces recoil by 55%!)
+    // 5. Apply per-weapon authentic recoil kick + recovery spring + bloom
     const recoilMult = vrMode ? (vrTwoHanded ? 0.42 : 0.85) : 1.0;
     if (!vrMode) {
       const kickPitch = (this.adsActive ? spec.kickPitchAds : spec.kickPitchHip) * recoilMult;
@@ -2386,14 +2535,20 @@ class KtoraTravelGame {
     }
     c.bloom = Math.min(0.095, c.bloom + (this.adsActive || vrTwoHanded ? spec.bloomPerShotAds : spec.bloomPerShotHip) * recoilMult);
 
-    // 6. Bolt-Action Rifle: cycle bolt & eject single .308 brass casing after each shot!
+    // 6. Post-shot mechanical cycling (Bolt-Action Rifle / Pump-Action Shotgun / Auto-Reload)
     if (c.weaponId === 'rifle' && c.ammo > 0) {
       c.boltTimer = spec.boltDuration;
       c.boltDuration = spec.boltDuration;
       c.boltEjected = false;
       this.audio.playBoltAction('cycle');
       this.devLog.log('COMBAT', 'ボルトアクション操作開始（手動排莢＆次弾装填）', 'info');
-    } else if (c.ammo === 0 && c.reserveAmmo > 0 && (!vrMode || this.vrPrefs.reloadStyle !== 'manual')) {
+    } else if (c.weaponId === 'pump_shotgun' && c.ammo > 0) {
+      c.pumpTimer = spec.pumpDuration || 0.44;
+      c.pumpDuration = spec.pumpDuration || 0.44;
+      c.pumpEjected = false;
+      this.audio.playPumpAction();
+      this.devLog.log('COMBAT', 'ポンプアクション操作（12G空シェル排莢＆次弾装填）', 'info');
+    } else if (c.ammo === 0 && this.getActiveReserveAmmo() > 0 && (!vrMode || this.vrPrefs.reloadStyle !== 'manual')) {
       this.startReload();
     }
   }
@@ -3062,22 +3217,30 @@ class KtoraTravelGame {
         }
       }
 
-      // 5b. Roaming road beasts patrol + Truck vs Beast ramming hull damage (v6.0)
+      // 5b. Roaming road beasts patrol + Articulated Enemy Animations + Truck vs Beast ramming damage
       if (this.stage.enemies) {
         const armorReduce = Math.max(0.28, 1 - this.inventory.upgrades.armor * 0.2);
         for (const e of this.stage.enemies) {
-          if (!e.alive) continue;
+          if (!e.alive) {
+            updateEnemyAnimation(e, dt, this.simTime, false);
+            continue;
+          }
+          let isMoving = false;
           if (e.isRoamingRoadBeast) {
-            const nx = e.roamCenterX + Math.sin(this.simTime * 1.15 + (e.roamPhase || 0)) * (e.roamAmp || 3.4);
+            isMoving = true;
+            const spdFreq = e.kind === 'hound' ? 1.55 : 1.15;
+            const nx = e.roamCenterX + Math.sin(this.simTime * spdFreq + (e.roamPhase || 0)) * (e.roamAmp || 3.4);
             e.mesh.position.x = nx;
             if (this.stage.getGroundY) {
               e.mesh.position.y = this.stage.getGroundY(nx, e.mesh.position.z);
+              e.baseY = e.mesh.position.y;
             }
-            e.mesh.rotation.y = Math.cos(this.simTime * 1.15 + (e.roamPhase || 0)) >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+            e.mesh.rotation.y = Math.cos(this.simTime * spdFreq + (e.roamPhase || 0)) >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
           }
+          updateEnemyAnimation(e, dt, this.simTime, isMoving);
           const distToTruck = Math.hypot(v.x - e.mesh.position.x, v.z - e.mesh.position.z);
-          if (distToTruck < 1.95 && (e.kind === 'boar' || Math.abs(v.speed) > 1.8)) {
-            const baseDmg = e.kind === 'boar' ? 14 : 11;
+          if (distToTruck < 1.95 && (e.isBeast || Math.abs(v.speed) > 1.8)) {
+            const baseDmg = e.kind === 'heavy_raider' ? 20 : e.isBeast ? 14 : 11;
             const dmg = Math.max(4, Math.round(baseDmg * armorReduce));
             v.hull = Math.max(0, v.hull - dmg);
             v.speed *= 0.68;
@@ -3085,15 +3248,15 @@ class KtoraTravelGame {
             this.combat.damageFlash = 0.45;
             this.audio.play('damage');
             e.alive = false;
-            e.mesh.visible = false;
+            e.dyingTimer = 0;
             this.smoke.spawn(e.mesh.position.x, e.mesh.position.y + 0.6, e.mesh.position.z, '#ef4444', 1.4, 0.5, 0.8);
-            this.devLog.log('DMG', `獣・敵を轢いた衝突衝撃(${e.kind}): 車体-${dmg} -> ${Math.round(v.hull)}/${v.maxHull}`, 'dmg');
+            this.devLog.log('DMG', `獣・敵を轢いた衝突衝撃(${e.name || e.kind}): 車体-${dmg} -> ${Math.round(v.hull)}/${v.maxHull}`, 'dmg');
             this.speakHaruka(
-              `うわっ、${e.kind === 'boar' ? '変異イノシシ' : '敵'}と激突！（車体 -${dmg}）轢き殺すと車体が痛むから避けるか降りて撃とう！`,
+              `うわっ、${e.name || '敵'}と激突！（車体 -${dmg}）轢くと車体が痛むから避けるか降りて撃とう！`,
               { mood: 'surprised', category: 'beast_ram', cooldownSec: 5.5, displaySec: 4.2 }
             );
             if (v.hull <= 0) {
-              this.triggerEnd(false, '変異イノシシとの激突による車体大破');
+              this.triggerEnd(false, `${e.name || '敵'}との激突による車体大破`);
               return;
             }
           }
@@ -3400,6 +3563,7 @@ class KtoraTravelGame {
     if (c.fireCooldown > 0) c.fireCooldown = Math.max(0, c.fireCooldown - dt);
     if (c.weaponRecoil > 0) c.weaponRecoil = Math.max(0, c.weaponRecoil - dt * 5.2);
     if (c.hammerCock > 0) c.hammerCock = Math.max(0, c.hammerCock - dt * 8.5);
+    if (c.slideKick > 0) c.slideKick = Math.max(0, c.slideKick - dt * 11.0);
     if (c.hitMarker > 0) c.hitMarker = Math.max(0, c.hitMarker - dt);
     if (c.damageFlash > 0) c.damageFlash = Math.max(0, c.damageFlash - dt);
     if (c.bloom > 0) c.bloom = Math.max(0, c.bloom - dt * (this.adsActive ? 0.085 : 0.055));
@@ -3418,6 +3582,15 @@ class KtoraTravelGame {
 
     const spec = WEAPON_SPECS[c.weaponId] || WEAPON_SPECS.revolver;
     const activeModel = this.weaponView.getActive();
+    const isShotgun = c.weaponId === 'shotgun' || c.weaponId === 'pump_shotgun';
+
+    // Full-Auto hold-to-fire support (e.g. Scrapyard SMG!)
+    if (spec.autoFire && (this.mouseFireHeld || this.keys.has('Space')) && !this.carryingItem && !this.inventoryOpen) {
+      if (c.fireCooldown <= 0 && c.reloading <= 0 && c.ammo > 0) {
+        this.fireWeapon();
+      }
+    }
+
     if (activeModel.muzzleFlash.material.opacity > 0) {
       activeModel.muzzleFlash.material.opacity = Math.max(0, activeModel.muzzleFlash.material.opacity - dt * 15);
     }
@@ -3428,7 +3601,7 @@ class KtoraTravelGame {
       this.tracerTimer = Math.max(0, this.tracerTimer - dt);
       const frac = this.tracerTimer / 0.085;
       for (const line of this.tracerLines) {
-        if (line.material.opacity > 0) line.material.opacity = frac * (c.weaponId === 'shotgun' ? 0.78 : 0.94);
+        if (line.material.opacity > 0) line.material.opacity = frac * (isShotgun ? 0.78 : 0.94);
       }
     }
     if (this.enemyTracerTimer > 0) {
@@ -3436,18 +3609,21 @@ class KtoraTravelGame {
       this.enemyTracerLine.material.opacity = (this.enemyTracerTimer / 0.16) * 0.95;
     }
 
-    // Mechanical animation state variables for Revolver / Shotgun / Bolt-Action Rifle
+    // Mechanical animation state variables for all 8 firearms
     let reloadCylAngle = 0;
     let reloadEjectorSlide = 0;
     let sgBreakAngle = 0;
     let sgLeverAngle = 0;
     let boltRotZ = 0;
     let boltSlideZ = 0;
+    let pumpSlideZ = 0;
+    let magDropY = 0;
+    let reloadSlideZ = 0;
     let reloadTiltX = 0;
     let reloadTiltZ = 0;
     let reloadOffsetY = 0;
 
-    // A) Rifle post-shot Bolt-Action Cycling (Lift handle -> Pull back & EJECT long .308 brass -> Push forward -> Lock!)
+    // A1) Rifle post-shot Bolt-Action Cycling
     if (c.boltTimer > 0 && c.weaponId === 'rifle') {
       c.boltTimer = Math.max(0, c.boltTimer - dt);
       const bp = 1 - c.boltTimer / (c.boltDuration || 0.72);
@@ -3483,13 +3659,38 @@ class KtoraTravelGame {
       }
     }
 
-    // B) Per-Weapon 4-Stage Tactile Reload Animations + Physical Shell Casing Ejection (排莢)!
+    // A2) Tactical Pump-Action Shotgun post-shot Forend Pump Rack & 12G Shell Ejection!
+    if (c.pumpTimer > 0 && c.weaponId === 'pump_shotgun') {
+      c.pumpTimer = Math.max(0, c.pumpTimer - dt);
+      const pp = 1 - c.pumpTimer / (c.pumpDuration || 0.44);
+      if (pp < 0.48) {
+        const t = pp / 0.48;
+        pumpSlideZ = 0.095 * t;
+        reloadTiltX = 0.12 * t;
+        reloadTiltZ = -0.12 * t;
+        if (!c.pumpEjected && t >= 0.65) {
+          c.pumpEjected = true;
+          this.camera.updateMatrixWorld(true);
+          this.weaponView.group.updateMatrixWorld(true);
+          const ejWorld = new THREE.Vector3();
+          this.weaponView.models.pump_shotgun.ejectPoint.getWorldPosition(ejWorld);
+          this.shellCasings.eject(ejWorld, this.camera.quaternion, 1, 'shotgun');
+        }
+      } else {
+        const t = (pp - 0.48) / 0.52;
+        pumpSlideZ = 0.095 * (1 - t);
+        reloadTiltX = 0.12 * (1 - t);
+        reloadTiltZ = -0.12 * (1 - t);
+      }
+    }
+
+    // B) Per-Weapon 5-Style Tactile Reload Animations + Physical Shell Casing Ejection (排莢)!
     if (c.reloading > 0) {
       c.reloading = Math.max(0, c.reloading - dt);
-      const p = 1 - c.reloading / c.reloadDuration; // 0.0 -> 1.0
+      const p = 1 - c.reloading / c.reloadDuration;
+      const rs = spec.reloadStyle || 'cylinder';
 
-      if (c.weaponId === 'shotgun') {
-        // Double-Barrel 12G Break-Action Reload: Turn top lever -> Crack barrels down -> Eject twin red hulls -> Insert fresh shells -> Snap shut!
+      if (rs === 'break') {
         const sg = this.weaponView.models.shotgun;
         if (p < 0.24) {
           const t = p / 0.24;
@@ -3514,7 +3715,6 @@ class KtoraTravelGame {
             const ejWorld = new THREE.Vector3();
             sg.ejectPoint.getWorldPosition(ejWorld);
             this.shellCasings.eject(ejWorld, this.camera.quaternion, c.reloadSpentCount, 'shotgun');
-            this.devLog.log('COMBAT', `12G散弾シェル排莢: 赤薬莢 ×${c.reloadSpentCount}`, 'info');
           }
         } else if (p < 0.80) {
           const t = (p - 0.48) / 0.32;
@@ -3541,8 +3741,7 @@ class KtoraTravelGame {
             this.audio.playShotgunAction('close');
           }
         }
-      } else if (c.weaponId === 'rifle') {
-        // Bolt-Action .308 Rifle Reload: Open bolt back -> Eject final casing -> Push 5-round Stripper Clip down -> Slam bolt forward & lock!
+      } else if (rs === 'bolt') {
         const rf = this.weaponView.models.rifle;
         if (p < 0.24) {
           const t = p / 0.24;
@@ -3565,7 +3764,6 @@ class KtoraTravelGame {
             const ejWorld = new THREE.Vector3();
             rf.ejectPoint.getWorldPosition(ejWorld);
             this.shellCasings.eject(ejWorld, this.camera.quaternion, 1, 'rifle');
-            this.devLog.log('COMBAT', 'ボルト開放・最終薬莢排出', 'info');
           }
         } else if (p < 0.78) {
           const t = (p - 0.42) / 0.36;
@@ -3596,9 +3794,73 @@ class KtoraTravelGame {
             this.audio.playBoltAction('close');
           }
         }
+      } else if (rs === 'pump') {
+        // Pump Shotgun tubular magazine shell-by-shell tilt + final rack!
+        if (p < 0.22) {
+          const t = p / 0.22;
+          c.reloadStage = 'open';
+          reloadTiltZ = 0.55 * t;
+          reloadTiltX = 0.16 * t;
+        } else if (p < 0.76) {
+          const t = (p - 0.22) / 0.54;
+          c.reloadStage = 'load';
+          reloadTiltZ = 0.55;
+          reloadTiltX = 0.16 + Math.sin(t * Math.PI * 3) * 0.08;
+          reloadOffsetY = -Math.abs(Math.sin(t * Math.PI * 3)) * 0.024;
+          if (!c.reloadLoaded && t >= 0.35) {
+            c.reloadLoaded = true;
+            this.audio.playShotgunAction('load');
+          }
+        } else {
+          const t = (p - 0.76) / 0.24;
+          c.reloadStage = 'close';
+          reloadTiltZ = 0.55 * (1 - t);
+          reloadTiltX = 0.16 * (1 - t);
+          pumpSlideZ = Math.sin(t * Math.PI) * 0.095;
+          if (!c.reloadClosed && t >= 0.30) {
+            c.reloadClosed = true;
+            this.audio.playPumpAction();
+          }
+        }
+      } else if (rs === 'mag') {
+        // Detachable Magazine Reload (9mm Pistol / Scrap SMG / Military Battle Rifle!)
+        if (p < 0.30) {
+          const t = p / 0.30;
+          c.reloadStage = 'open';
+          magDropY = -0.18 * t;
+          reloadTiltZ = 0.32 * t;
+          reloadTiltX = 0.12 * t;
+        } else if (p < 0.52) {
+          const t = (p - 0.30) / 0.22;
+          c.reloadStage = 'eject';
+          magDropY = -0.22;
+          reloadTiltZ = 0.35;
+          reloadOffsetY = -0.02 * Math.sin(t * Math.PI);
+        } else if (p < 0.80) {
+          const t = (p - 0.52) / 0.28;
+          c.reloadStage = 'load';
+          magDropY = -0.22 * (1 - t);
+          reloadTiltZ = 0.35 * (1 - t * 0.4);
+          reloadTiltX = -0.08 * t;
+          if (!c.reloadLoaded && t >= 0.65) {
+            c.reloadLoaded = true;
+            this.audio.playMagAction('insert');
+          }
+        } else {
+          const t = (p - 0.80) / 0.20;
+          c.reloadStage = 'close';
+          magDropY = 0;
+          reloadSlideZ = Math.sin(t * Math.PI) * 0.055;
+          reloadTiltZ = 0.21 * (1 - t);
+          reloadTiltX = -0.08 * (1 - t);
+          if (!c.reloadClosed && t >= 0.35) {
+            c.reloadClosed = true;
+            this.audio.playMagAction('rack');
+          }
+        }
       } else {
-        // .357 Revolver Reload: Swing out cylinder -> Press ejector rod & dump brass -> Speedload gleaming rounds -> Snap shut!
-        const rev = this.weaponView.models.revolver;
+        // Cylinder Revolver Reload (.357 Revolver & Legendary .44 Heavy Magnum!)
+        const rev = activeModel;
         if (p < 0.28) {
           const t = p / 0.28;
           c.reloadStage = 'open';
@@ -3620,8 +3882,7 @@ class KtoraTravelGame {
             this.weaponView.group.updateMatrixWorld(true);
             const cylWorld = new THREE.Vector3();
             rev.cylinderMesh.getWorldPosition(cylWorld);
-            this.shellCasings.eject(cylWorld, this.camera.quaternion, c.reloadSpentCount, 'brass');
-            this.devLog.log('COMBAT', `リボルバー排莢: 空薬莢 ×${c.reloadSpentCount} 排出`, 'info');
+            this.shellCasings.eject(cylWorld, this.camera.quaternion, c.reloadSpentCount, spec.casingKind || 'brass');
           }
         } else if (p < 0.82) {
           const t = (p - 0.54) / 0.28;
@@ -3655,12 +3916,13 @@ class KtoraTravelGame {
       if (c.reloading <= 0) {
         c.reloading = 0;
         c.reloadStage = 'idle';
-        const take = Math.min(c.magSize - c.ammo, c.reserveAmmo);
+        const reserve = this.getActiveReserveAmmo();
+        const take = Math.min(c.magSize - c.ammo, reserve);
         c.ammo += take;
         c.mags[c.weaponId] = c.ammo;
-        c.reserveAmmo -= take;
+        const left = this.setActiveReserveAmmo(reserve - take);
         this.syncWeaponVisuals(false);
-        this.devLog.log('COMBAT', `${spec.name} リロード完了: ${c.ammo}/${c.magSize} (予備=${c.reserveAmmo})`, 'ok');
+        this.devLog.log('COMBAT', `${spec.name} リロード完了: ${c.ammo}/${c.magSize} (予備=${left})`, 'ok');
       }
     }
 
@@ -3681,17 +3943,21 @@ class KtoraTravelGame {
       c.weaponId,
       c.manualReloadState
     );
-    // VR uses true physical hand aiming — ADS zoom is completely disabled in VR!
     if (this.xr.active) this.adsActive = false;
 
     // Hold mechanical open pose while VR Manual Reload is waiting for ammo or closing!
     if (c.manualReloadState !== 'idle') {
-      if (c.weaponId === 'shotgun') {
+      const rs = spec.reloadStyle || 'cylinder';
+      if (rs === 'break') {
         sgBreakAngle = -0.72;
         sgLeverAngle = -0.52;
-      } else if (c.weaponId === 'rifle') {
+      } else if (rs === 'bolt') {
         boltRotZ = 1.05;
         boltSlideZ = 0.088;
+      } else if (rs === 'mag') {
+        magDropY = c.manualReloadState === 'need_ammo' ? -0.22 : 0;
+      } else if (rs === 'pump') {
+        pumpSlideZ = 0.09;
       } else {
         reloadCylAngle = -1.18;
       }
@@ -3719,7 +3985,6 @@ class KtoraTravelGame {
     const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.adsActive;
     const moveSpeed = this.adsActive ? 3.2 : sprinting ? 8.0 : 5.4;
 
-    // 1. Sample exact 3D ground height & local slope gradient (left/right mountain embankments!)
     const sampleY = (x, z) => (this.stage?.getGroundY ? this.stage.getGroundY(x, z) : this.stage ? this.stage.getElevation(x, z).y : 0);
     const eps = 0.45;
     const dhdx = (sampleY(c.x + eps, c.z) - sampleY(c.x - eps, c.z)) / (2 * eps);
@@ -3729,13 +3994,12 @@ class KtoraTravelGame {
     let vx = (-Math.sin(c.yaw) * fwd + Math.cos(c.yaw) * strafe) * moveSpeed;
     let vz = (-Math.cos(c.yaw) * fwd - Math.sin(c.yaw) * strafe) * moveSpeed;
 
-    // 2. Physical Steep-Slope Sliding (急斜面では足が滑って登れず自然に滑り落ちる!)
     let slidingOnSlope = false;
     if (slopeMag > 0.36) {
-      const ux = dhdx / slopeMag; // steepest uphill unit vector
+      const ux = dhdx / slopeMag;
       const uz = dhdz / slopeMag;
       const uphillDot = vx * ux + vz * uz;
-      const resist = Math.max(0, Math.min(1, (slopeMag - 0.36) / 0.16)); // full uphill cancel by ~27 deg
+      const resist = Math.max(0, Math.min(1, (slopeMag - 0.36) / 0.16));
       if (uphillDot > 0) {
         vx -= ux * uphillDot * resist;
         vz -= uz * uphillDot * resist;
@@ -3754,12 +4018,10 @@ class KtoraTravelGame {
     c.x += vx * dt;
     c.z += vz * dt;
 
-    // 3. Solid 3D collisions against buildings, boulders, poles, Torii pillars, and the Kei Truck!
     const resolved = this.resolveOnFootCollision(c.x, c.z, 0.44, true);
     c.x = resolved.x;
     c.z = resolved.z;
 
-    // Smooth Per-Weapon ADS FOV zoom (Non-VR only; VR headset controls its own FOV)
     if (!this.xr?.active) {
       const targetFov = this.adsActive ? (spec.adsFov || 48) : 70;
       if (Math.abs(this.camera.fov - targetFov) > 0.1) {
@@ -3779,7 +4041,6 @@ class KtoraTravelGame {
       this.camera.rotation.set(c.pitch, c.yaw, slidingOnSlope ? Math.sin(this.simTime * 18) * 0.025 : 0);
     }
 
-    // Two-Hand Carry Mode vs Weapon Viewmodel Positioning (v6.0: carrying hides gun & disables ADS!)
     if (this.carryingItem) {
       this.adsActive = false;
       this.weaponView.group.visible = false;
@@ -3802,7 +4063,6 @@ class KtoraTravelGame {
           const kickQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(kickPitch, 0, 0));
           this.weaponView.group.quaternion.multiply(kickQ);
         } else {
-          // Stowed cleanly on chest holster
           const stowQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.35, Math.PI * 0.5, 0));
           this.weaponView.group.quaternion.multiply(stowQ);
         }
@@ -3813,7 +4073,7 @@ class KtoraTravelGame {
         const bobAmp = this.adsActive ? 0.0025 : 0.012;
         const bob = Math.abs(fwd) + Math.abs(strafe) > 0 ? Math.sin(this.simTime * (sprinting ? 14 : 10)) * bobAmp : 0;
         const basePos = this.adsActive ? spec.adsPos : spec.hipPos;
-        const recoilBack = c.weaponId === 'shotgun' ? 0.11 : c.weaponId === 'rifle' ? 0.095 : 0.075;
+        const recoilBack = isShotgun || c.weaponId === 'magnum_44' ? 0.115 : c.weaponId === 'rifle' || c.weaponId === 'battle_rifle' ? 0.095 : 0.068;
         const targetX = basePos[0];
         const targetY = basePos[1] + bob + reloadOffsetY;
         const targetZ = basePos[2] + c.weaponRecoil * recoilBack;
@@ -3823,32 +4083,42 @@ class KtoraTravelGame {
         wp.y += (targetY + c.weaponRecoil * 0.028 - wp.y) * lerpK;
         wp.z += (targetZ - wp.z) * lerpK;
 
-        const recoilTilt = c.weaponId === 'shotgun' ? 0.48 : c.weaponId === 'rifle' ? 0.42 : 0.36;
+        const recoilTilt = isShotgun || c.weaponId === 'magnum_44' ? 0.50 : c.weaponId === 'rifle' || c.weaponId === 'battle_rifle' ? 0.42 : 0.34;
         this.weaponView.group.rotation.set(c.weaponRecoil * recoilTilt + reloadTiltX, 0, reloadTiltZ);
       }
     }
 
-    // Apply animated mechanical sub-parts for the currently active 3D weapon
-    const rev = this.weaponView.models.revolver;
-    if (rev) {
-      rev.cylinderPivot.rotation.z = reloadCylAngle;
-      c.cylinderAngle += (c.cylinderTargetAngle - c.cylinderAngle) * Math.min(1, dt * 18);
-      rev.cylinderMesh.rotation.z = c.cylinderAngle;
-      rev.ejectorRod.position.z = -0.068 + reloadEjectorSlide;
-      rev.hammerPivot.rotation.x = -c.hammerCock * 0.65;
+    // Apply animated mechanical sub-parts for all 8 firearms!
+    c.cylinderAngle += (c.cylinderTargetAngle - c.cylinderAngle) * Math.min(1, dt * 18);
+    if (activeModel.cylinderPivot) {
+      activeModel.cylinderPivot.rotation.z = reloadCylAngle;
+      activeModel.cylinderMesh.rotation.z = c.cylinderAngle;
+      activeModel.ejectorRod.position.z = -0.070 + reloadEjectorSlide;
+      activeModel.hammerPivot.rotation.x = -c.hammerCock * 0.65;
     }
-    const sg = this.weaponView.models.shotgun;
-    if (sg) {
-      sg.barrelBreakPivot.rotation.x = sgBreakAngle;
-      sg.topLever.rotation.y = sgLeverAngle;
+    if (activeModel.barrelBreakPivot) {
+      activeModel.barrelBreakPivot.rotation.x = sgBreakAngle;
+      activeModel.topLever.rotation.y = sgLeverAngle;
     }
-    const rf = this.weaponView.models.rifle;
-    if (rf) {
-      rf.boltGroup.rotation.z = boltRotZ;
-      rf.boltGroup.position.z = 0.01 + boltSlideZ;
+    if (activeModel.boltGroup) {
+      activeModel.boltGroup.rotation.z = boltRotZ;
+      activeModel.boltGroup.position.z = 0.01 + boltSlideZ;
+    }
+    if (activeModel.pumpGroup && activeModel.pumpBaseZ !== undefined) {
+      activeModel.pumpGroup.position.z = activeModel.pumpBaseZ + pumpSlideZ;
+    }
+    if (activeModel.slideGroup && activeModel.slideBaseZ !== undefined) {
+      activeModel.slideGroup.position.z = activeModel.slideBaseZ + c.slideKick * 0.048 + reloadSlideZ;
+    }
+    if (activeModel.magGroup && activeModel.magBasePos) {
+      activeModel.magGroup.position.set(
+        activeModel.magBasePos.x,
+        activeModel.magBasePos.y + magDropY,
+        activeModel.magBasePos.z
+      );
     }
 
-    // Lingering hot barrel gunsmoke wisp from the exact active weapon muzzle!
+    // Lingering hot barrel gunsmoke wisp from exact active weapon muzzle!
     if (c.smokeWispTimer > 0 && !this.carryingItem) {
       c.smokeWispTimer = Math.max(0, c.smokeWispTimer - dt);
       if (Math.random() < dt * 9) {
@@ -3865,44 +4135,56 @@ class KtoraTravelGame {
       const armorReduce = 1 - this.inventory.upgrades.armor * 0.16;
       const esc = getDayEscalation(this.day, this.difficulty);
       const aliveEnemies = this.stage.enemies.filter((x) => x.alive);
-      const enemyKindNames = {
+      const enemyCauseNames = {
         boar: '変異イノシシの突進',
-        raider: 'レイダーの銃撃',
-        sentry: '自動タレット(セントリー)の射撃',
+        hound: '変異野犬の噛みつき',
+        raider: '略奪者の銃撃',
+        sentry: '自律警備タレットの掃射',
+        heavy_raider: '重装ジャガーノートの散弾掃射',
+        stalker: '霧の奇形追跡者の襲撃',
       };
 
-      for (const e of aliveEnemies) {
+      for (const e of this.stage.enemies) {
+        if (!e.alive) {
+          updateEnemyAnimation(e, dt, this.simTime, false);
+          continue;
+        }
         const dx = c.x - e.mesh.position.x;
         const dz = c.z - e.mesh.position.z;
         const dist = Math.hypot(dx, dz);
-        e.mesh.rotation.y = Math.atan2(dx, dz);
-        if (e.hitFlash > 0) {
-          e.hitFlash = Math.max(0, e.hitFlash - dt);
-          e.mesh.scale.setScalar(1 + e.hitFlash * 0.35);
-        } else e.mesh.scale.setScalar(1);
+        const eSpec = ENEMY_CATALOG[e.kind] || ENEMY_CATALOG.boar;
+        const aggroRange = e.isTurret ? 32 : 30;
+        const stopRange = e.stopRange ?? eSpec.stopRange ?? (e.isBeast ? 1.85 : 8.5);
+        let isMoving = false;
 
-        if (e.kind === 'boar' && dist > 1.8 && dist < 28) {
-          e.mesh.position.x += (dx / dist) * e.speed * dt;
-          e.mesh.position.z += (dz / dist) * e.speed * dt;
-        } else if (e.kind === 'raider' && dist > 6.5 && dist < 28) {
-          e.mesh.position.x += (dx / dist) * e.speed * dt;
-          e.mesh.position.z += (dz / dist) * e.speed * dt;
+        if (dist < aggroRange) {
+          e.mesh.rotation.y = Math.atan2(dx, dz);
+          if (e.speed > 0 && dist > stopRange) {
+            isMoving = true;
+            e.mesh.position.x += (dx / dist) * e.speed * dt;
+            e.mesh.position.z += (dz / dist) * e.speed * dt;
+          }
         }
-        // Keep enemy outside buildings/truck and grounded on exact 3D terrain!
+        // Keep enemy outside walls/truck and grounded on exact 3D terrain!
         const eRes = this.resolveOnFootCollision(e.mesh.position.x, e.mesh.position.z, 0.55, true);
         e.mesh.position.x = eRes.x;
         e.mesh.position.z = eRes.z;
         e.mesh.position.y = sampleY(e.mesh.position.x, e.mesh.position.z);
+        e.baseY = e.mesh.position.y;
+
+        updateEnemyAnimation(e, dt, this.simTime, isMoving || (e.isTurret && dist < aggroRange));
 
         e.attackCooldown -= dt;
-        const attackRange = e.kind === 'boar' ? 2.5 : e.kind === 'raider' ? 16 : 18;
+        const attackRange = e.attackRange ?? eSpec.attackRange ?? 16;
         if (dist <= attackRange && e.attackCooldown <= 0) {
-          e.attackCooldown = e.kind === 'boar' ? 1.35 : 1.65;
-          const dmg = Math.round((e.kind === 'sentry' ? 12 : 9) * armorReduce * esc.enemyDmgMult);
+          e.attackCooldown = e.attackInterval ?? eSpec.attackInterval ?? 1.4;
+          e.recoilTimer = 1.0;
+          const baseAtk = e.attackDmg ?? eSpec.attackDmg ?? 10;
+          const dmg = Math.max(2, Math.round(baseAtk * armorReduce * esc.enemyDmgMult));
           const hpBefore = Math.round(c.hp);
           c.hp = Math.max(0, c.hp - dmg);
           c.damageFlash = 0.52;
-          const cause = enemyKindNames[e.kind] || `敵(${e.kind})の攻撃`;
+          const cause = enemyCauseNames[e.kind] || `${e.name || e.kind}の攻撃`;
           this.deathCause = cause;
           this.devLog.log(
             'DMG',
@@ -3910,14 +4192,22 @@ class KtoraTravelGame {
             'dmg'
           );
 
-          // Visible red tracer + muzzle puff for ranged enemies so player always sees who fired!
-          if (e.kind !== 'boar') {
-            const enemyMuzzle = new THREE.Vector3(e.mesh.position.x, e.mesh.position.y + 1.25, e.mesh.position.z);
+          // Colored visible tracer + muzzle flash from articulated enemy's muzzlePoint!
+          if (e.isRanged && (e.kind !== 'stalker' || dist > 3.2)) {
+            const rigMuzzle = e.mesh.userData?.rig?.muzzlePoint;
+            const enemyMuzzle = new THREE.Vector3();
+            if (rigMuzzle) {
+              e.mesh.updateMatrixWorld(true);
+              rigMuzzle.getWorldPosition(enemyMuzzle);
+            } else {
+              enemyMuzzle.set(e.mesh.position.x, e.mesh.position.y + 1.25, e.mesh.position.z);
+            }
             const playerTarget = new THREE.Vector3(c.x, c.y - 0.15, c.z);
+            this.enemyTracerLine.material.color.set(e.projectileColor || '#ff4d4d');
             this.enemyTracerLine.geometry.setFromPoints([enemyMuzzle, playerTarget]);
             this.enemyTracerLine.material.opacity = 0.95;
             this.enemyTracerTimer = 0.16;
-            this.smoke.spawn(enemyMuzzle.x, enemyMuzzle.y, enemyMuzzle.z, '#fb923c', 0.45, 0.25, 0.45);
+            this.smoke.spawn(enemyMuzzle.x, enemyMuzzle.y, enemyMuzzle.z, e.projectileColor || '#fb923c', 0.45, 0.25, 0.45);
             this.audio.playEnemyShot();
           }
           this.audio.play('damage');
@@ -4198,6 +4488,12 @@ class KtoraTravelGame {
   }
 
   animateHaruka(dt) {
+    if (!this.truckRig?.harukaRoot) return;
+    const harukaModel = this.truckRig.harukaRoot.children?.[0];
+    if (harukaModel?.userData?.rig) {
+      updateHarukaAnimation(harukaModel, dt, this.simTime, this.harukaTalkTimer, this.vehicle.roll || 0);
+      return;
+    }
     if (!this.truckRig?.harukaHead) return;
     const head = this.truckRig.harukaHead;
     const targetYaw = this.harukaTalkTimer > 0 ? -0.52 : -0.14 + Math.sin(this.simTime * 0.7) * 0.1;
