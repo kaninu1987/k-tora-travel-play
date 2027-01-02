@@ -631,47 +631,105 @@ export class GameAudio {
   }
 
   playWeaponFire(weaponId) {
-    if (weaponId === 'shotgun') {
-      this.play('gunshot', 0.68);
-      const ctx = this.ensureContext();
+    const ctx = this.ensureContext();
+    const synthPunch = (type, f0, f1, dur, vol) => {
       if (!ctx || !this.sfxGain) return;
       const now = ctx.currentTime;
-      // Heavy 12-gauge sub-bass boom
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(145, now);
-      osc.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(24, f1), now + dur);
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.42, now + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      g.gain.linearRampToValueAtTime(vol, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
       osc.connect(g);
       g.connect(this.sfxGain);
       osc.start(now);
-      osc.stop(now + 0.28);
+      osc.stop(now + dur + 0.02);
+    };
+
+    if (weaponId === 'shotgun' || weaponId === 'pump_shotgun') {
+      this.play('gunshot', weaponId === 'pump_shotgun' ? 0.74 : 0.68);
+      synthPunch('sawtooth', 148, 34, 0.25, 0.42);
       return;
     }
-    if (weaponId === 'rifle') {
-      this.play('gunshot', 1.24);
-      const ctx = this.ensureContext();
-      if (!ctx || !this.sfxGain) return;
-      const now = ctx.currentTime;
-      // Sharp supersonic rifle crack
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(920, now);
-      osc.frequency.exponentialRampToValueAtTime(110, now + 0.14);
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.32, now + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.connect(g);
-      g.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.18);
+    if (weaponId === 'rifle' || weaponId === 'battle_rifle') {
+      this.play('gunshot', weaponId === 'battle_rifle' ? 1.15 : 1.24);
+      synthPunch('triangle', 920, 110, 0.15, 0.34);
+      if (weaponId === 'battle_rifle') synthPunch('sawtooth', 240, 52, 0.18, 0.24);
+      return;
+    }
+    if (weaponId === 'magnum_44') {
+      this.play('gunshot', 0.62, 1.15);
+      synthPunch('sawtooth', 195, 30, 0.32, 0.50);
+      synthPunch('triangle', 1240, 180, 0.12, 0.28);
+      return;
+    }
+    if (weaponId === 'smg') {
+      this.play('gunshot', 1.48, 0.78);
+      synthPunch('square', 640, 130, 0.08, 0.16);
+      return;
+    }
+    if (weaponId === 'pistol_9mm') {
+      this.play('gunshot', 1.28, 0.90);
+      synthPunch('triangle', 760, 145, 0.10, 0.20);
       return;
     }
     this.play('gunshot', 1.0);
+  }
+
+  playPumpAction() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+    const clk = (t, f0, f1, dur, vol) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(50, f1), t + dur);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    };
+    // Iconic "CHK - CHK!" pump shotgun forend rack
+    clk(now, 880, 320, 0.075, 0.22);
+    clk(now + 0.17, 1180, 420, 0.085, 0.26);
+  }
+
+  playMagAction(stage) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+    const ping = (t, f0, f1, dur, vol, type = 'triangle') => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(50, f1), t + dur);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    };
+    if (stage === 'eject') {
+      ping(now, 960, 420, 0.055, 0.16);
+      ping(now + 0.06, 520, 240, 0.075, 0.14, 'sawtooth');
+    } else if (stage === 'insert') {
+      ping(now, 420, 820, 0.065, 0.20, 'sawtooth');
+      ping(now + 0.06, 1380, 620, 0.05, 0.18);
+    } else if (stage === 'rack') {
+      ping(now, 1080, 480, 0.06, 0.18, 'sawtooth');
+      ping(now + 0.08, 1540, 560, 0.075, 0.24, 'triangle');
+    }
   }
 
   playShotgunAction(stage, shellCount = 2) {

@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { buildCarryableItemMesh } from './cargoBed3D.js';
+import {
+  createEnemyEntity,
+  pickRoadBeastKind,
+  pickRoadblockSquad,
+  pickSalvageSquad,
+} from './enemyModels.js';
+import { pickAmmoLootKind } from './weaponModels.js';
 
 /**
  * Real-time 3D Roadside Events (リアルタイム道中イベント＆車外アクション)
@@ -33,7 +40,6 @@ function buildWavingHuman(shirtColor = '#3b82f6', hatColor = '#d97706') {
   const hat = makeBox(0.36, 0.1, 0.36, hatColor, 0.8, 0.05);
   hat.position.y = 1.7;
 
-  // Waving right arm pivot
   const armPivot = new THREE.Group();
   armPivot.position.set(0.29, 1.34, 0);
   const arm = makeBox(0.13, 0.56, 0.13, shirtColor, 0.78, 0.05);
@@ -62,10 +68,11 @@ function buildRoadsideBeacon(color = '#f59e0b', height = 3.2) {
   return { group: g, lamp, light };
 }
 
-function addCrate(stage, _templates, x, y, z, loot) {
+function addCrate(stage, _templates, x, y, z, loot, day = 1) {
   if (!stage.worldItems) stage.worldItems = [];
   const list = Array.isArray(loot) ? loot : [loot];
-  list.forEach((kind, i) => {
+  list.forEach((rawKind, i) => {
+    const kind = rawKind === 'ammo' ? pickAmmoLootKind(day) : rawKind;
     const ix = x + (i - (list.length - 1) * 0.5) * 0.85;
     const iz = z + (i % 2) * 0.45;
     const m = buildCarryableItemMesh(kind, true);
@@ -84,26 +91,17 @@ function addCrate(stage, _templates, x, y, z, loot) {
   });
 }
 
-function addEnemy(stage, templates, kind, x, y, z, day, hpMult = 1.0) {
-  const tpl = templates.enemyTemplates[kind];
-  if (!tpl) return null;
-  const m = tpl.clone(true);
-  m.position.set(x, y, z);
-  stage.group.add(m);
-  const maxHp = Math.round((55 + day * 10) * hpMult);
-  const enemy = {
+function addEnemy(stage, _templates, kind, x, y, z, day, hpMult = 1.0) {
+  const enemy = createEnemyEntity(kind, {
     id: `rt_en_${Date.now()}_${++eventSeq}`,
-    kind,
-    mesh: m,
-    hp: maxHp,
-    maxHp,
-    alive: true,
-    speed: kind === 'boar' ? 4.6 : kind === 'raider' ? 3.1 : 0,
+    x,
+    y,
+    z,
+    day,
+    hpMult,
     attackCooldown: 0.75 + Math.random() * 0.5,
-    hitFlash: 0,
-    baseY: y,
-    isRoamingRoadBeast: kind === 'boar',
-  };
+  });
+  stage.group.add(enemy.mesh);
   stage.enemies.push(enemy);
   return enemy;
 }
@@ -301,40 +299,42 @@ export function spawnRealtimeRoadsideEvent(stage, templates, kind, spawnZ, day, 
     root.add(beacon.group);
     ev.beaconLamp = beacon.lamp;
 
-    // Live enemies guarding the barricade + 2 high-value crates behind it!
-    addEnemy(stage, templates, 'raider', cx - 2.6, roadY, spawnZ - 3.0, day, hpMult);
-    addEnemy(stage, templates, 'raider', cx + 2.8, roadY, spawnZ - 3.5, day, hpMult);
-    addEnemy(stage, templates, 'sentry', cx, roadY, spawnZ - 6.0, day, hpMult);
-    addCrate(stage, templates, cx - 2.0, roadY, spawnZ - 8.5, ['engine_part', 'scrap']);
-    addCrate(stage, templates, cx + 2.2, roadY, spawnZ - 8.5, ['fuel', 'ammo']);
+    // Live enemies guarding the barricade (scales progressively from Day 1 to Day 5+!) + crates
+    const squad = pickRoadblockSquad(day);
+    squad.forEach((ek, idx) => {
+      const ox = (idx - (squad.length - 1) * 0.5) * 2.5;
+      addEnemy(stage, templates, ek, cx + ox, roadY, spawnZ - 3.0 - idx * 1.1, day, hpMult);
+    });
+    addCrate(stage, templates, cx - 2.0, roadY, spawnZ - 8.5, ['engine_part', 'scrap'], day);
+    addCrate(stage, templates, cx + 2.2, roadY, spawnZ - 8.5, ['fuel', 'ammo'], day);
 
     ev.x = cx;
     ev.interactRadius = 0; // Pure real-time combat / bypass!
     ev.label = '⚠ 略奪者のバリケード';
-    ev.announceLine = '前方、略奪者のバリケードだ！手前で降りて猟銃や銃で制圧するか、路肩を強行突破するか選んで！';
+    ev.announceLine = '前方、略奪者のバリケードだ！手前で降りて銃で制圧するか、路肩を強行突破するか選んで！';
     ev.announceMood = 'worried';
     return ev;
   }
 
   if (kind === 'boar_herd') {
-    // Live Mutant Boar Herd on the road + spilled supply crate!
+    // Live Mutant Beast Pack on the road (Boars Day 1, + Feral Hounds Day 2+, + Stalker Day 5+)
     for (let i = 0; i < 3; i++) {
       const bx = cx + (i - 1) * 2.8;
       const bz = spawnZ - i * 2.2;
       const by = stage.getElevation(bx, bz).y;
-      addEnemy(stage, templates, 'boar', bx, by, bz, day, hpMult);
+      addEnemy(stage, templates, pickRoadBeastKind(day, i), bx, by, bz, day, hpMult);
     }
-    addCrate(stage, templates, cx + side * 3.4, roadY, spawnZ - 3.5, ['fuel', 'medkit']);
+    addCrate(stage, templates, cx + side * 3.4, roadY, spawnZ - 3.5, ['fuel', 'medkit'], day);
 
     ev.x = cx;
     ev.interactRadius = 0;
-    ev.label = '🐗 変異イノシシの群れ';
-    ev.announceLine = 'うわっ、前方に変異イノシシの群れが道路を塞いでる！散弾銃で狩って物資を取るか、避けて駆け抜けよう！';
+    ev.label = day >= 2 ? '🐾 変異獣の群れ' : '🐗 変異イノシシの群れ';
+    ev.announceLine = 'うわっ、前方に変異獣の群れが道路を塞いでる！銃で狩って物資を取るか、避けて駆け抜けよう！';
     ev.announceMood = 'surprised';
     return ev;
   }
 
-  // Default: mutant_scavengers (overturned salvage wreck on shoulder + live guards + crates)
+  // Default: mutant_scavengers (overturned salvage wreck on shoulder + live progressive guards + crates)
   const wreck = makeBox(2.2, 1.45, 4.4, '#64748b', 0.85, 0.35);
   wreck.position.set(shoulderX + side * 0.7, groundY + 0.75, spawnZ);
   wreck.rotation.z = side * 0.65;
@@ -346,22 +346,33 @@ export function spawnRealtimeRoadsideEvent(stage, templates, kind, spawnZ, day, 
   root.add(beacon.group);
   ev.beaconLamp = beacon.lamp;
 
-  addEnemy(stage, templates, 'boar', shoulderX - side * 1.4, groundY, spawnZ - 1.5, day, hpMult);
-  addEnemy(stage, templates, 'sentry', shoulderX + side * 0.3, groundY, spawnZ - 4.8, day, hpMult);
-  addCrate(stage, templates, shoulderX - side * 0.6, groundY, spawnZ - 3.0, ['fuel', 'repair']);
-  addCrate(stage, templates, shoulderX + side * 1.5, groundY, spawnZ - 5.5, ['scrap', 'ammo']);
+  const salvSquad = pickSalvageSquad(day);
+  salvSquad.forEach((ek, idx) => {
+    addEnemy(
+      stage,
+      templates,
+      ek,
+      shoulderX - side * (1.4 - idx * 1.4),
+      groundY,
+      spawnZ - 1.5 - idx * 2.2,
+      day,
+      hpMult
+    );
+  });
+  addCrate(stage, templates, shoulderX - side * 0.6, groundY, spawnZ - 3.0, ['fuel', 'repair'], day);
+  addCrate(stage, templates, shoulderX + side * 1.5, groundY, spawnZ - 5.5, ['scrap', 'ammo'], day);
 
   ev.x = shoulderX;
   ev.interactRadius = 0;
   ev.label = '🐾 横転廃車サルベージ';
-  ev.announceLine = '路肩に横転した輸送車と物資クレートがあるよ！変異獣が群がってるけど、降りて片付ければお宝ゲットだね！';
+  ev.announceLine = '路肩に横転した輸送車と物資クレートがあるよ！敵が群がってるけど、降りて片付ければお宝ゲットだね！';
   ev.announceMood = 'focused';
   return ev;
 }
 
 /**
  * Triggers a Survivor Camp Ambush Trap in real time:
- * hides the fake waving NPC and spawns 3 hostile ambush Raiders + high-value trap stash crate!
+ * hides the fake waving NPC and spawns 3 hostile ambush enemies + high-value trap stash crate!
  */
 export function triggerSurvivorAmbush(stage, templates, ev, day, hpMult = 1.0) {
   if (!stage || !ev || ev.trapTriggered) return [];
@@ -371,19 +382,26 @@ export function triggerSurvivorAmbush(stage, templates, ev, day, hpMult = 1.0) {
 
   const baseY = stage.getGroundY ? stage.getGroundY(ev.x, ev.z) : stage.getElevation(ev.x, ev.z).y;
   const spawned = [];
+  const ambushKinds =
+    day >= 5
+      ? ['heavy_raider', 'stalker', 'raider']
+      : day >= 4
+        ? ['heavy_raider', 'raider', 'hound']
+        : day >= 2
+          ? ['raider', 'hound', 'raider']
+          : ['raider', 'raider', 'raider'];
   const offsets = [
     [0, 0],
     [-2.4, -3.2],
     [2.5, -2.6],
   ];
-  for (const [ox, oz] of offsets) {
+  offsets.forEach(([ox, oz], idx) => {
     const ex = ev.x + ox;
     const ez = ev.z + oz;
     const ey = stage.getGroundY ? stage.getGroundY(ex, ez) : baseY;
-    const e = addEnemy(stage, templates, 'raider', ex, ey, ez, day, hpMult);
+    const e = addEnemy(stage, templates, ambushKinds[idx], ex, ey, ez, day, hpMult);
     if (e) spawned.push(e);
-  }
-  // Reward crate hidden behind the ambush van for fighting back & winning!
-  addCrate(stage, templates, ev.x, baseY, ev.z - 4.2, ['engine_part', 'scrap', 'ammo']);
+  });
+  addCrate(stage, templates, ev.x, baseY, ev.z - 4.2, ['engine_part', 'scrap', 'ammo'], day);
   return spawned;
 }

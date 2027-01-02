@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { buildCarryableItemMesh } from './cargoBed3D.js';
+import { createEnemyEntity, pickBuildingGuardKind } from './enemyModels.js';
+import { pickAmmoLootKind, rollBuildingWeaponLoot } from './weaponModels.js';
 
 /**
  * Procedural Multi-Room Enterable Ruined Building Generator (v6.0)
@@ -263,25 +265,29 @@ export function buildMultiRoomBuilding(stage, templates, opts) {
   // Interior ceiling lights + wooden supply tables under each loot spot
   const defaultLoot =
     size === 'large'
-      ? ['engine_oil', 'fuel', 'engine_part', 'repair', day >= 3 ? 'rifle_mod' : 'scrap']
+      ? ['engine_oil', 'fuel', 'engine_part', pickAmmoLootKind(day), day >= 3 ? 'rifle_mod' : 'scrap']
       : size === 'medium'
-        ? ['engine_oil', 'fuel', 'engine_part', 'medkit']
-        : ['engine_oil', 'fuel', 'scrap'];
-  const itemsToPlace = lootKinds || defaultLoot;
+        ? ['engine_oil', 'fuel', 'engine_part', pickAmmoLootKind(day)]
+        : ['engine_oil', 'fuel', pickAmmoLootKind(day)];
+  const itemsToPlace = [...(lootKinds || defaultLoot)].map((k) => (k === 'ammo' ? pickAmmoLootKind(day) : k));
+
+  // Scarce rarity-gated firearm drop in the deepest back room of the building!
+  const rolledWpn = rollBuildingWeaponLoot(day, size);
+  if (rolledWpn && itemsToPlace.length > 0) {
+    itemsToPlace[itemsToPlace.length - 1] = rolledWpn;
+  }
 
   if (!stage.worldItems) stage.worldItems = [];
 
   for (let i = 0; i < Math.min(itemsToPlace.length, roomSpots.length); i++) {
     const spot = roomSpots[i];
     const kind = itemsToPlace[i];
-    // Interior shelf/table visual (low table so player easily sees & grabs item!)
     const tbl = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.52, 0.72), mats.shelf);
     tbl.position.set(spot.lx, 0.26 + 0.16, spot.lz);
     tbl.castShadow = true;
     tbl.receiveShadow = true;
     bGroup.add(tbl);
 
-    // Subtle interior ceiling lamp near deeper rooms
     if (spot.inner) {
       const cLamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 0.45), mats.lampGlow);
       cLamp.position.set(spot.lx, dims.H - 0.08, spot.lz);
@@ -306,32 +312,27 @@ export function buildMultiRoomBuilding(stage, templates, opts) {
     });
   }
 
-  // Spawn 1–2 interior guard enemies in inner rooms!
-  if (spawnEnemies && templates?.enemyTemplates) {
+  // Spawn 1–2 progressive articulated interior guard enemies in inner rooms!
+  if (spawnEnemies) {
     const innerSpots = roomSpots.filter((r) => r.inner);
-    const guardCount = size === 'large' ? 2 : 1;
+    const guardCount = size === 'large' ? 2 : size === 'medium' && day >= 4 ? 2 : 1;
     for (let g = 0; g < Math.min(guardCount, innerSpots.length); g++) {
       const spot = innerSpots[g];
-      const ek = size === 'large' && g === 1 ? 'sentry' : 'raider';
-      const tpl = templates.enemyTemplates[ek];
-      if (!tpl) continue;
+      const ek = pickBuildingGuardKind(day, size, g);
       const wp = localToWorld(spot.lx * 0.68, spot.lz + 0.9, originX, originZ, rotQuarters);
-      const em = tpl.clone(true);
-      em.position.set(wp.x, originY + 0.16, wp.z);
-      stage.group.add(em);
-      stage.enemies.push({
+      const enemy = createEnemyEntity(ek, {
         id: `en_${id}_${g}`,
-        kind: ek,
-        mesh: em,
-        hp: Math.round((ek === 'sentry' ? 72 + day * 10 : 56 + day * 8) * enemyHpMult),
-        maxHp: Math.round((ek === 'sentry' ? 72 + day * 10 : 56 + day * 8) * enemyHpMult),
-        alive: true,
-        speed: ek === 'raider' ? 2.5 : 0,
-        attackCooldown: 1.2 + g * 0.4,
-        hitFlash: 0,
-        baseY: originY + 0.16,
+        x: wp.x,
+        y: originY + 0.16,
+        z: wp.z,
+        day,
+        hpMult: enemyHpMult,
+        attackCooldown: 1.15 + g * 0.35,
         isInterior: true,
+        isRoamingRoadBeast: false,
       });
+      stage.group.add(enemy.mesh);
+      stage.enemies.push(enemy);
     }
   }
 

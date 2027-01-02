@@ -1,13 +1,12 @@
 import * as THREE from 'three';
-import { getRotatedCells } from '../game/inventorySystem.js';
+import { getRotatedCells, ITEM_CATALOG } from '../game/inventorySystem.js';
+import { WEAPON_RARITY } from './weaponModels.js';
 
 /**
  * Live 3D Physical Cargo Bed Renderer (軽トラ荷台3D積載ビジュアライザー)
  *
  * Maps the exact CargoInventory Tetris grid (cols x rows, item x/y/rotation)
  * onto the physical 3D kei truck cargo bed (width 1.32m, length 1.68m, floor y = 0.645m, center z = 0.78m).
- * Visible while driving in Chase view, looking back in VR, walking around on-foot,
- * and from the overhead 3D Cargo Camera when organizing the bed!
  */
 
 const BED_WIDTH = 1.30;
@@ -22,16 +21,23 @@ function getSharedMaterials() {
     oil: new THREE.MeshPhysicalMaterial({ color: '#d97706', roughness: 0.32, metalness: 0.22, clearcoat: 0.45 }),
     oilDark: new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.35 }),
     capYellow: new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 }),
-    ammo: new THREE.MeshStandardMaterial({ color: '#4d5d3b', roughness: 0.72, metalness: 0.32 }),
-    brass: new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.35, metalness: 0.78 }),
+    ammoPistol: new THREE.MeshStandardMaterial({ color: '#4d5d3b', roughness: 0.72, metalness: 0.32 }),
+    ammoShotgun: new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.62, metalness: 0.28 }),
+    ammoRifle: new THREE.MeshStandardMaterial({ color: '#1e3a5f', roughness: 0.62, metalness: 0.36 }),
+    ammoMagnum: new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.46, metalness: 0.62 }),
+    brass: new THREE.MeshStandardMaterial({ color: '#e5b94c', roughness: 0.28, metalness: 0.85 }),
+    gold: new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.22, metalness: 0.92 }),
     repair: new THREE.MeshPhysicalMaterial({ color: '#2563eb', roughness: 0.34, metalness: 0.45, clearcoat: 0.4 }),
     chrome: new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.22, metalness: 0.85 }),
+    darkMetal: new THREE.MeshStandardMaterial({ color: '#272c33', roughness: 0.48, metalness: 0.72 }),
+    oliveGun: new THREE.MeshStandardMaterial({ color: '#3f4a3c', roughness: 0.52, metalness: 0.48 }),
     medWhite: new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.42, metalness: 0.08 }),
     medRed: new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.35 }),
     scrap: new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.55, metalness: 0.72 }),
     engine: new THREE.MeshStandardMaterial({ color: '#7c3aed', roughness: 0.42, metalness: 0.68 }),
     engineMetal: new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.32, metalness: 0.82 }),
-    rifleCase: new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.55, metalness: 0.38 }),
+    rifleCase: new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.58, metalness: 0.18 }),
+    rosewood: new THREE.MeshStandardMaterial({ color: '#5c1f1c', roughness: 0.52, metalness: 0.08 }),
     gridLine: new THREE.LineBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.65 }),
   };
   return getSharedMaterials._cache;
@@ -45,7 +51,6 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
   const l = Math.max(0.12, boxL - pad * 2);
 
   if (kind === 'fuel') {
-    // Red steel Jerrycan with handle & yellow spout cap
     const h = 0.34;
     const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m.fuel);
     body.position.y = h * 0.5;
@@ -57,7 +62,6 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
     cap.position.set(w * 0.24, h + 0.025, -l * 0.22);
     group.add(body, handle, cap);
   } else if (kind === 'engine_oil') {
-    // Amber 4L Engine Oil Can with dark label band & black cap
     const h = 0.30;
     const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m.oil);
     body.position.y = h * 0.5;
@@ -68,20 +72,29 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.045, 10), m.oilDark);
     cap.position.set(0, h + 0.022, -l * 0.22);
     group.add(body, label, cap);
-  } else if (kind === 'ammo') {
-    // Olive military ammo crate with brass latches
+  } else if (kind === 'ammo' || kind === 'ammo_pistol' || kind === 'ammo_shotgun' || kind === 'ammo_rifle' || kind === 'ammo_magnum') {
     const h = 0.22;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m.ammo);
+    const crateMat =
+      kind === 'ammo_shotgun'
+        ? m.ammoShotgun
+        : kind === 'ammo_rifle'
+          ? m.ammoRifle
+          : kind === 'ammo_magnum'
+            ? m.ammoMagnum
+            : m.ammoPistol;
+    const bandMat = kind === 'ammo_magnum' ? m.gold : kind === 'ammo_shotgun' ? m.medRed : m.brass;
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), crateMat);
     box.position.y = h * 0.5;
     box.castShadow = true;
     box.receiveShadow = true;
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.015, 0.035, l + 0.015), m.ammo);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.015, 0.035, l + 0.015), crateMat);
     lid.position.y = h + 0.012;
-    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.02), m.brass);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(w + 0.01, 0.032, l + 0.01), bandMat);
+    stripe.position.y = h * 0.52;
+    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.02), bandMat);
     clasp.position.set(0, h * 0.72, l * 0.5 + 0.008);
-    group.add(box, lid, clasp);
+    group.add(box, lid, stripe, clasp);
   } else if (kind === 'repair') {
-    // Blue steel mechanics toolbox with chrome top handle
     const h = 0.26;
     const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m.repair);
     box.position.y = h * 0.5;
@@ -93,7 +106,6 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
     stripe.position.y = h * 0.75;
     group.add(box, handle, stripe);
   } else if (kind === 'medkit') {
-    // White first-aid box with raised red cross on top
     const h = 0.18;
     const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m.medWhite);
     box.position.y = h * 0.5;
@@ -105,7 +117,6 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
     crossB.position.y = h + 0.006;
     group.add(box, crossA, crossB);
   } else if (kind === 'scrap') {
-    // L-shaped riveted steel armor scrap matching exact rotated Tetris cells!
     const h = 0.14;
     const maxC = Math.max(...relCells.map((p) => p[0]));
     const maxR = Math.max(...relCells.map((p) => p[1]));
@@ -121,7 +132,6 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
       group.add(plate, rivet);
     }
   } else if (kind === 'engine_part') {
-    // Metallic engine block / turbo assembly
     const h = 0.24;
     const block = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, h * 0.72, l * 0.9), m.engineMetal);
     block.position.y = h * 0.36;
@@ -132,33 +142,56 @@ function buildItemMesh(kind, boxW, boxL, cellW, cellL, relCells) {
     pulley.rotation.z = Math.PI / 2;
     pulley.position.set(w * 0.44, h * 0.45, 0);
     group.add(block, cover, pulley);
-  } else if (kind === 'wpn_revolver' || kind === 'wpn_shotgun' || kind === 'wpn_rifle') {
-    // Physical 3D stowed firearm lying flat in the kei truck bed!
+  } else if (kind.startsWith('wpn_')) {
+    // Physical 3D stowed firearm lying flat in the kei truck bed (distinct silhouette & finish for all 8!)
     const longAxisX = w >= l;
     const len = Math.max(w, l);
     const thick = Math.min(w, l);
     const gunG = new THREE.Group();
+    const isLeg = kind === 'wpn_battle_rifle' || kind === 'wpn_magnum_44';
+    const stockMat =
+      kind === 'wpn_magnum_44'
+        ? m.rosewood
+        : kind === 'wpn_battle_rifle'
+          ? m.oliveGun
+          : kind === 'wpn_pistol_9mm' || kind === 'wpn_smg' || kind === 'wpn_pump_shotgun'
+            ? m.darkMetal
+            : m.rifleCase;
+    const bodyMat = kind === 'wpn_magnum_44' ? m.chrome : kind === 'wpn_battle_rifle' ? m.oliveGun : m.darkMetal;
+    const accentMat = isLeg ? m.gold : m.engineMetal;
+
     const stock = new THREE.Mesh(
-      new THREE.BoxGeometry(len * 0.42, 0.06, Math.min(0.11, thick * 0.55)),
-      m.rifleCase
+      new THREE.BoxGeometry(len * (kind === 'wpn_pistol_9mm' || kind === 'wpn_revolver' || kind === 'wpn_magnum_44' ? 0.32 : 0.42), 0.06, Math.min(0.11, thick * 0.55)),
+      stockMat
     );
     stock.position.set(-len * 0.25, 0.045, 0);
-    const barrelLen = kind === 'wpn_revolver' ? len * 0.52 : len * 0.62;
+    const barrelLen = len * (kind === 'wpn_pistol_9mm' ? 0.48 : 0.62);
     const barrel = new THREE.Mesh(
-      new THREE.BoxGeometry(barrelLen, 0.045, kind === 'wpn_shotgun' ? 0.075 : 0.042),
-      m.scrap
+      new THREE.BoxGeometry(barrelLen, 0.048, kind === 'wpn_shotgun' || kind === 'wpn_pump_shotgun' ? 0.075 : 0.044),
+      bodyMat
     );
-    barrel.position.set(len * 0.16, 0.055, 0);
+    barrel.position.set(len * 0.16, 0.058, 0);
     const receiver = new THREE.Mesh(
-      new THREE.BoxGeometry(len * 0.22, 0.068, Math.min(0.095, thick * 0.48)),
-      m.engineMetal
+      new THREE.BoxGeometry(len * 0.24, 0.072, Math.min(0.10, thick * 0.50)),
+      accentMat
     );
-    receiver.position.set(-len * 0.04, 0.058, 0);
+    receiver.position.set(-len * 0.03, 0.060, 0);
     gunG.add(stock, barrel, receiver);
+
+    // Extra recognizable silhouettes: stick mag on SMG/Battle Rifle, gold optic on Battle Rifle, gold cylinder on Magnum
+    if (kind === 'wpn_smg' || kind === 'wpn_battle_rifle') {
+      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.042, 0.15), m.darkMetal);
+      mag.position.set(len * 0.05, 0.045, 0.09);
+      gunG.add(mag);
+    }
+    if (kind === 'wpn_battle_rifle') {
+      const optic = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.052, 0.045), m.gold);
+      optic.position.set(-len * 0.02, 0.105, 0);
+      gunG.add(optic);
+    }
     if (!longAxisX) gunG.rotation.y = Math.PI / 2;
     group.add(gunG);
   } else {
-    // rifle_mod: Long reinforced weapon barrel case
     const h = 0.16;
     const cBox = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m.rifleCase);
     cBox.position.y = h * 0.5;
@@ -187,7 +220,6 @@ export function syncCargoBed3D(cargoGroup, inventory, showGrid = false) {
   const startX = -BED_WIDTH * 0.5;
   const startZ = BED_CENTER_Z - BED_LENGTH * 0.5;
 
-  // Draw glowing gold Tetris guide grid on the physical 3D bed floor when organizing!
   if (showGrid) {
     const m = getSharedMaterials();
     const pts = [];
@@ -205,7 +237,6 @@ export function syncCargoBed3D(cargoGroup, inventory, showGrid = false) {
     cargoGroup.add(new THREE.LineSegments(gridGeo, m.gridLine));
   }
 
-  // Place each stowed item physically onto its exact grid cells on the 3D bed!
   for (const it of inventory.items) {
     if (it.x === null || it.y === null) continue;
     const relCells = getRotatedCells(it.kind, it.rotation);
@@ -223,7 +254,8 @@ export function syncCargoBed3D(cargoGroup, inventory, showGrid = false) {
 }
 
 /**
- * Builds a physical 3D pickup / two-hand carryable prop mesh matching the exact cargo bed visuals!
+ * Builds a physical 3D pickup / two-hand carryable prop mesh matching the exact cargo bed visuals,
+ * with Rarity-colored floor beacons for weapons (Gold=Legendary, Cyan=Rare, Green=Uncommon)!
  */
 export function buildCarryableItemMesh(kind, withGlowRing = false) {
   const relCells = getRotatedCells(kind, 0);
@@ -233,9 +265,13 @@ export function buildCarryableItemMesh(kind, withGlowRing = false) {
   const cellL = 0.24;
   const mesh = buildItemMesh(kind, (maxC + 1) * cellW, (maxR + 1) * cellL, cellW, cellL, relCells);
   if (withGlowRing) {
+    const def = ITEM_CATALOG[kind];
+    const rarityMeta = def?.rarity ? WEAPON_RARITY[def.rarity] : null;
+    const ringColor = rarityMeta ? rarityMeta.color : '#facc15';
+    const isLeg = def?.rarity === 'legendary';
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.28, 0.36, 18),
-      new THREE.MeshBasicMaterial({ color: '#facc15', side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+      new THREE.RingGeometry(isLeg ? 0.30 : 0.28, isLeg ? 0.44 : 0.36, 20),
+      new THREE.MeshBasicMaterial({ color: ringColor, side: THREE.DoubleSide, transparent: true, opacity: isLeg ? 0.90 : 0.72 })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.02;

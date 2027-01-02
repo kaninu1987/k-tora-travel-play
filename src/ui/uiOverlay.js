@@ -1,5 +1,12 @@
 import { ITEM_CATALOG, getRotatedCells } from '../game/inventorySystem.js';
 import { FAULT_CATALOG, formatFaultLabel } from '../game/truckFaults.js';
+import {
+  AMMO_ORDER,
+  AMMO_TYPES,
+  WEAPON_RARITY,
+  WEAPON_SPECS,
+  getWeaponRarityMeta,
+} from '../world/weaponModels.js';
 
 export const HARUKA_PORTRAIT_MAP = {
   normal: 'assets/ui/haruka_portrait.png',
@@ -696,13 +703,46 @@ export class GameUiOverlay {
     this.endModalEl.classList.toggle('hidden', screen !== 'gameover' && screen !== 'victory');
   }
 
-  renderMerchant(junk, inv, vehicle, onBuy, onSell, faults = []) {
+  renderMerchant(junk, inv, vehicle, onBuy, onSell, faults = [], weaponStock = [], day = 1) {
     const balEl = document.getElementById('merchant-balance');
     const buyEl = document.getElementById('merchant-buy-list');
     const sellEl = document.getElementById('merchant-sell-list');
     if (!balEl || !buyEl || !sellEl) return;
 
     balEl.textContent = `所持 🔩 鉄クズ: ${junk}（燃料 ${Math.round(vehicle.fuel)}% / オイル ${Math.round(vehicle.oil ?? 100)}% / 耐久 ${Math.round(vehicle.hull)}/${vehicle.maxHull}）`;
+
+    const weaponOffers = (weaponStock || [])
+      .map((wId) => {
+        const spec = WEAPON_SPECS[wId];
+        if (!spec) return null;
+        const rar = WEAPON_RARITY[spec.rarity] || WEAPON_RARITY.common;
+        const ammoMeta = AMMO_TYPES[spec.ammoType] || AMMO_TYPES.pistol;
+        return {
+          id: `buy_wpn_${wId}`,
+          weaponId: wId,
+          icon: spec.icon,
+          name: `${spec.shortName}`,
+          sub: `${rar.stars}${rar.jpLabel} / ${ammoMeta.icon}${ammoMeta.shortName} / 威力${spec.baseDmg}${spec.pellets > 1 ? `×${spec.pellets}` : ''} / 装弾${spec.magSize}`,
+          price: spec.shopPrice,
+          isWeaponOffer: true,
+          rarityColor: rar.color,
+          rarityBorder: rar.border,
+          rarityBg: rar.bg,
+        };
+      })
+      .filter(Boolean);
+
+    const ammoOffers = AMMO_ORDER.filter((t) => t !== 'magnum' || day >= 3).map((t) => {
+      const a = AMMO_TYPES[t];
+      return {
+        id: `ammo_buy_${t}`,
+        ammoType: t,
+        ammoAmount: a.packAmount,
+        icon: a.icon,
+        name: `${a.name} (+${a.packAmount}発)`,
+        price: a.shopPrice,
+      };
+    });
 
     const buyCatalog = [
       ...faults.map((f) => {
@@ -716,23 +756,31 @@ export class GameUiOverlay {
           faultId: f.id,
         };
       }),
+      ...weaponOffers,
+      ...ammoOffers,
       { id: 'svc_fuel', icon: '⛽', name: '燃料たっぷり給油 (+45%)', price: 25 },
       { id: 'svc_oil', icon: '🛢', name: 'エンジンオイル交換 (+65%)', price: 20 },
       { id: 'svc_repair', icon: '🔧', name: '車体フル点検修理 (+45)', price: 25 },
       { id: 'item_engine_oil', icon: '🛢', name: '予備オイル缶 (荷台へ)', price: 22 },
-      { id: 'item_ammo', icon: '🔫', name: '弾薬ボックス (+18発)', price: 20 },
       { id: 'item_medkit', icon: '➕', name: '救急キット (荷台へ)', price: 25 },
       { id: 'item_scrap', icon: '🛡️', name: '装甲スクラップ (改造・修理材)', price: 40 },
       { id: 'item_engine_part', icon: '⚙️', name: 'エンジン部品 (改造・修理材)', price: 45 },
-      { id: 'item_rifle_mod', icon: '🎯', name: '強化バレル (銃威力+40%)', price: 70 },
+      { id: 'item_rifle_mod', icon: '🎯', name: '強化バレル (銃威力+40%)', price: 85 },
     ];
     buyEl.innerHTML = '';
     for (const offer of buyCatalog) {
       const canBuy = junk >= offer.price;
       const row = document.createElement('div');
       row.className = 'upgrade-row';
+      if (offer.isWeaponOffer) {
+        row.style.borderColor = offer.rarityBorder;
+        row.style.background = offer.rarityBg;
+      }
       row.innerHTML = `
-        <div style="font-size:12px; font-weight:700; color:${offer.isFaultFix ? '#fca5a5' : '#f1f5f9'};">${offer.icon} ${offer.name}</div>
+        <div>
+          <div style="font-size:12px; font-weight:800; color:${offer.isWeaponOffer ? offer.rarityColor : offer.isFaultFix ? '#fca5a5' : '#f1f5f9'};">${offer.icon} ${offer.name}</div>
+          ${offer.sub ? `<div style="font-size:10.5px; color:#cbd5e1; margin-top:2px;">${offer.sub}</div>` : ''}
+        </div>
         <button class="mini-btn ${canBuy ? 'accent' : ''}" ${canBuy ? '' : 'disabled'}>🔩 ${offer.price}</button>
       `;
       row.querySelector('button')?.addEventListener('click', () => onBuy(offer));
@@ -742,25 +790,35 @@ export class GameUiOverlay {
     const sellPrices = {
       fuel: 20,
       engine_oil: 18,
-      ammo: 15,
+      ammo: 12,
+      ammo_pistol: 12,
+      ammo_shotgun: 16,
+      ammo_rifle: 20,
+      ammo_magnum: 30,
       repair: 25,
       medkit: 20,
       scrap: 30,
       engine_part: 35,
-      rifle_mod: 50,
+      rifle_mod: 55,
     };
     sellEl.innerHTML = '';
-    const sellable = inv.items.filter((it) => !ITEM_CATALOG[it.kind]?.isWeapon);
+    const sellable = inv.items;
     if (!sellable.length) {
-      sellEl.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:8px;">荷台に売却できる物資がありません。</div>';
+      sellEl.innerHTML = '<div style="font-size:12px; color:#94a3b8; padding:8px;">荷台に売却できる物資・余剰武器がありません。</div>';
     } else {
       for (const it of sellable) {
         const tpl = ITEM_CATALOG[it.kind];
-        const val = sellPrices[it.kind] ?? 15;
+        if (!tpl) continue;
+        const rar = tpl.rarity ? WEAPON_RARITY[tpl.rarity] : null;
+        const val = tpl.sellValue ?? sellPrices[it.kind] ?? 15;
         const row = document.createElement('div');
         row.className = 'upgrade-row';
+        if (rar) {
+          row.style.borderColor = rar.border;
+          row.style.background = rar.bg;
+        }
         row.innerHTML = `
-          <div style="font-size:12px; font-weight:700; color:#e2e8f0;">${tpl.icon} ${tpl.name}</div>
+          <div style="font-size:12px; font-weight:700; color:${rar ? rar.color : '#e2e8f0'};">${rar ? `${rar.stars} ` : ''}${tpl.icon} ${tpl.name}</div>
           <button class="mini-btn">売る (+🔩${val})</button>
         `;
         row.querySelector('button')?.addEventListener('click', () => onSell(it.id, val));
@@ -1139,11 +1197,44 @@ export class GameUiOverlay {
     }
 
     const wId = combat.weaponId || 'revolver';
-    const wIcons = { revolver: '🔫', shotgun: '💥', rifle: '🎯' };
-    const wNames = { revolver: 'リボルバー (.357)', shotgun: '二連散弾銃 (12G)', rifle: 'ボルト猟銃 (.308)' };
+    const wSpec = WEAPON_SPECS[wId] || WEAPON_SPECS.revolver;
+    const wRar = getWeaponRarityMeta(wId);
+    const ammoType = wSpec.ammoType || 'pistol';
+    const ammoMeta = AMMO_TYPES[ammoType] || AMMO_TYPES.pistol;
+    const pool = combat.ammoPool || { pistol: combat.reserveAmmo ?? 0, shotgun: 0, rifle: 0, magnum: 0 };
+    const activeRes = pool[ammoType] ?? combat.reserveAmmo ?? 0;
+
     const badgeEl = document.getElementById('fps-weapon-badge');
-    if (badgeEl) badgeEl.textContent = carrying ? '👐 荷運びモード（銃収納中）' : `${wIcons[wId] || '🔫'} ${wNames[wId] || wId}`;
-    this.ammoEl.textContent = combat.reloading > 0 ? 'リロード中...' : `${wIcons[wId] || '🔫'} ${combat.ammo} / ${combat.reserveAmmo}`;
+    if (badgeEl) {
+      if (carrying) {
+        badgeEl.textContent = '👐 荷運びモード（銃収納中）';
+        badgeEl.style.borderColor = '#f59e0b';
+        badgeEl.style.color = '#fde68a';
+      } else {
+        badgeEl.textContent = `${wRar.stars} ${wSpec.icon} ${wSpec.shortName}`;
+        badgeEl.style.borderColor = wRar.border;
+        badgeEl.style.color = wRar.color;
+      }
+    }
+    this.ammoEl.textContent =
+      combat.reloading > 0
+        ? 'リロード中...'
+        : `${ammoMeta.icon} ${combat.ammo} / ${activeRes} (${ammoMeta.shortName})`;
+
+    const poolEl = document.getElementById('fps-ammo-pool');
+    if (poolEl) {
+      const html = AMMO_ORDER.map((t) => {
+        const a = AMMO_TYPES[t];
+        const cnt = pool[t] ?? 0;
+        const active = t === ammoType;
+        return `<span style="color:${active ? a.color : '#94a3b8'}; font-weight:${active ? '800' : '600'};${active ? 'text-decoration:underline;' : ''}">${a.icon}${cnt}</span>`;
+      }).join(' ');
+      if (this._lastAmmoPoolHtml !== html) {
+        this._lastAmmoPoolHtml = html;
+        poolEl.innerHTML = html;
+      }
+    }
+
     this.enemyCountEl.textContent = `敵: ${enemiesRemaining} / 物資: ${cratesRemaining}`;
     this.hitmarkerEl.style.opacity = combat.hitMarker > 0 ? '1' : '0';
     this.damageVignetteEl.style.opacity = `${Math.min(0.65, combat.damageFlash * 1.4)}`;
@@ -1151,7 +1242,8 @@ export class GameUiOverlay {
     const chEl = document.getElementById('fps-crosshair');
     if (chEl) {
       chEl.style.opacity = carrying ? '0.2' : '1';
-      const baseSpread = wId === 'shotgun' ? (params.adsActive ? 10 : 18) : params.adsActive ? 2 : 7;
+      const isSg = wId === 'shotgun' || wId === 'pump_shotgun';
+      const baseSpread = isSg ? (params.adsActive ? 10 : 18) : params.adsActive ? 2 : 7;
       const spreadPx = Math.round(baseSpread + (combat.bloom || 0) * 150);
       chEl.style.setProperty('--spread', `${spreadPx}px`);
       chEl.classList.toggle('ads', Boolean(params.adsActive));
@@ -1165,16 +1257,24 @@ export class GameUiOverlay {
         relEl.textContent = '🔒 装填完了！再度 [B / Y] で閉鎖して発射準備！';
         relEl.classList.remove('hidden');
       } else if (combat.reloading > 0) {
+        const rs = wSpec.reloadStyle || 'cylinder';
         const labels =
-          wId === 'shotgun'
+          rs === 'break'
             ? { open: '🔓 二連銃身・中折れ開放...', eject: '💨 空シェル排莢！', load: '🔴 12番シェル装填中...', close: '🔒 銃身閉鎖！' }
-            : wId === 'rifle'
+            : rs === 'bolt'
               ? { open: '🔧 ボルト開放...', eject: '🔧 薬室確認...', load: '🔶 クリップ給弾中...', close: '🔒 ボルト閉鎖！' }
-              : { open: '🔓 シリンダー開放...', eject: '💨 空薬莢を排莢！', load: '🔶 弾薬装填中...', close: '🔒 シリンダー固定！' };
+              : rs === 'pump'
+                ? { open: '🔴 散弾シェル装填口開放...', eject: '🔴 チューブ給弾中...', load: '🔴 12Gシェル連続装填...', close: '⚙️ ポンプ・ラック完了！' }
+                : rs === 'mag'
+                  ? { open: '🔓 マガジン排出...', eject: '💨 空マガジン交換...', load: '📦 新マガジン装着！', close: '⚙️ スライド・ボルト前進！' }
+                  : { open: '🔓 シリンダー開放...', eject: '💨 空薬莢を排莢！', load: '🔶 弾薬装填中...', close: '🔒 シリンダー固定！' };
         relEl.textContent = labels[combat.reloadStage] || 'リロード中...';
         relEl.classList.remove('hidden');
       } else if (combat.boltTimer > 0) {
         relEl.textContent = '⚙️ ボルト操作＆排莢！';
+        relEl.classList.remove('hidden');
+      } else if (combat.pumpTimer > 0) {
+        relEl.textContent = '⚙️ ポンプ操作＆排莢！';
         relEl.classList.remove('hidden');
       } else {
         relEl.classList.add('hidden');
@@ -1202,8 +1302,12 @@ export class GameUiOverlay {
     const upgEl = document.getElementById('upgrade-list');
     const faultSec = document.getElementById('fault-repair-section');
     const faultEl = document.getElementById('fault-repair-list');
-    const eqNames = { revolver: '🔫 リボルバー(.357)', shotgun: '💥 二連散弾銃(12G)', rifle: '🎯 ボルト猟銃(.308)' };
-    document.getElementById('cargo-size-label').textContent = `荷台サイズ: ${cols}×${rows} ｜ 現在装備(胸ホルスター): ${eqNames[combat.weaponId] || '🔫 リボルバー'}`;
+    const eqSpec = WEAPON_SPECS[combat.weaponId] || WEAPON_SPECS.revolver;
+    const eqRar = getWeaponRarityMeta(combat.weaponId);
+    const pool = combat.ammoPool || { pistol: combat.reserveAmmo ?? 0, shotgun: 0, rifle: 0, magnum: 0 };
+    const ammoSummary = AMMO_ORDER.map((t) => `${AMMO_TYPES[t].icon}${pool[t] ?? 0}`).join(' ');
+    document.getElementById('cargo-size-label').textContent =
+      `荷台 ${cols}×${rows} ｜ 装備: ${eqRar.stars}${eqSpec.icon}${eqSpec.shortName} ｜ 弾薬: ${ammoSummary}`;
 
     const cellOwner = new Map();
     for (const it of inv.items) {
@@ -1221,11 +1325,13 @@ export class GameUiOverlay {
         cell.className = 'cargo-cell';
         const owner = cellOwner.get(`${x},${y}`);
         if (owner) {
-          const tpl = ITEM_CATALOG[owner.kind];
+          const tpl = ITEM_CATALOG[owner.kind] || ITEM_CATALOG.ammo_pistol;
+          const rar = tpl.rarity ? WEAPON_RARITY[tpl.rarity] : null;
           cell.style.background = tpl.color;
+          if (rar) cell.style.boxShadow = `inset 0 0 0 2px ${rar.border}`;
           if (owner.id === this.selectedItemId) cell.classList.add('selected');
           if (owner.x === x && owner.y === y) cell.textContent = tpl.icon;
-          cell.title = tpl.name;
+          cell.title = rar ? `${rar.stars}${rar.jpLabel} ${tpl.name}` : tpl.name;
         }
         cell.addEventListener('click', () => {
           if (this.selectedItemId) {
@@ -1255,11 +1361,13 @@ export class GameUiOverlay {
       trayEl.innerHTML = '<div style="font-size:11px; color:#64748b;">未収納の荷物はありません</div>';
     } else {
       for (const it of trayItems) {
-        const tpl = ITEM_CATALOG[it.kind];
+        const tpl = ITEM_CATALOG[it.kind] || ITEM_CATALOG.ammo_pistol;
+        const rar = tpl.rarity ? WEAPON_RARITY[tpl.rarity] : null;
         const btn = document.createElement('button');
         btn.className = 'tray-item' + (it.id === this.selectedItemId ? ' selected' : '');
-        btn.style.borderColor = tpl.color;
-        btn.textContent = `${tpl.icon} ${tpl.shortName}`;
+        btn.style.borderColor = rar ? rar.border : tpl.color;
+        if (rar) btn.style.color = rar.color;
+        btn.textContent = `${rar ? `${rar.stars} ` : ''}${tpl.icon} ${tpl.shortName}`;
         btn.addEventListener('click', () => {
           this.selectedItemId = it.id;
           this.previewRotation = it.rotation;
@@ -1271,9 +1379,13 @@ export class GameUiOverlay {
 
     const sel = inv.items.find((i) => i.id === this.selectedItemId) ?? null;
     if (sel) {
-      const tpl = ITEM_CATALOG[sel.kind];
+      const tpl = ITEM_CATALOG[sel.kind] || ITEM_CATALOG.ammo_pistol;
+      const rar = tpl.rarity ? WEAPON_RARITY[tpl.rarity] : null;
+      const rarBadge = rar
+        ? `<span style="display:inline-block; margin-left:6px; padding:1px 6px; font-size:10px; border:1px solid ${rar.border}; background:${rar.bg}; color:${rar.color};">${rar.stars} ${rar.jpLabel}</span>`
+        : '';
       infoEl.innerHTML = `
-        <div style="font-weight:800; font-size:14px; color:#fde68a;">${tpl.icon} ${tpl.name}</div>
+        <div style="font-weight:800; font-size:14px; color:${rar ? rar.color : '#fde68a'};">${tpl.icon} ${tpl.name}${rarBadge}</div>
         <div style="font-size:12px; color:#cbd5e1; margin:4px 0 8px;">${tpl.desc}</div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
           <button id="btn-inv-rotate" class="mini-btn">回転 (R / X)</button>
